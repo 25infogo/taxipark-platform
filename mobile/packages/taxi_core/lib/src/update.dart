@@ -4,13 +4,12 @@
 //   • при запуске и при возврате приложения на экран;
 //   • каждые 30 минут;
 //   • мгновенно — по событию app:update из Socket.IO, когда оператор публикует новую версию.
-// Android: APK скачивается и устанавливается из приложения (ota_update). iOS: переход в App Store / TestFlight.
+// Android: APK скачивается системным загрузчиком (ссылка открывается в браузере) и ставится поверх. iOS: переход в App Store / TestFlight.
 // Если сборка ниже minBuild (исправление безопасности) — показывается блокирующий экран.
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -90,30 +89,11 @@ class UpdateService extends ChangeNotifier with WidgetsBindingObserver {
       await launchUrl(Uri.parse(u!.url!), mode: LaunchMode.externalApplication);
       return;
     }
-    progress = 0;
+    // Плагин установки из приложения (ota_update) не собирается с текущим Android Gradle Plugin.
+    // Браузер скачивает APK и Android сам предлагает его установить — одно нажатие для водителя.
+    progress = null;
     notifyListeners();
-    try {
-      OtaUpdate().execute(u.url!, destinationFilename: 'taxipark-$app-${u.version}.apk').listen((e) {
-        switch (e.status) {
-          case OtaStatus.DOWNLOADING:
-            progress = (double.tryParse(e.value ?? '0') ?? 0) / 100;
-            break;
-          case OtaStatus.INSTALLING:
-            progress = 1;
-            break;
-          default:
-            if (e.status.toString().contains('ERROR')) {
-              error = t('Не удалось скачать обновление');
-              progress = null;
-            }
-        }
-        notifyListeners();
-      });
-    } catch (_) {
-      // запасной путь — скачать через браузер
-      progress = null;
-      await launchUrl(Uri.parse(u.url!), mode: LaunchMode.externalApplication);
-    }
+    await launchUrl(Uri.parse(u.url!), mode: LaunchMode.externalApplication);
   }
 
   @override

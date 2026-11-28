@@ -1,7 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- установка обновлений APK из приложения -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -38,14 +37,6 @@
         <!-- Google Maps SDK: ключ в res/values/google_maps.xml. Используется, только если в панели выбраны карты Google
              и приложение собрано с флагом dart-define GOOGLE_MAPS=1 -->
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="@string/google_maps_key"/>
-        <!-- ota_update: доступ установщика к скачанному APK -->
-        <provider
-            android:name="sk.fourq.otaupdate.OtaUpdateFileProvider"
-            android:authorities="${applicationId}.ota_update_provider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/filepaths"/>
-        </provider>
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="offers"/>
     </application>
 
