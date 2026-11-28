@@ -4,6 +4,8 @@
 
 const Map<String, String> kUz = {
   // «TaxiPark Маршрут»: межгород и линии
+  'Постоянный маршрут с остановками внутри города. Только машины на 7 и больше пассажирских мест': 'Shahar ichida bekatlari bo‘lgan doimiy yo‘nalish. Faqat 7 va undan ortiq yo‘lovchi o‘rindiqli mashinalar',
+  'Городская линия — только для машин на 7 и больше мест. Уберите «Городская линия» или укажите верное число мест': 'Shahar liniyasi — faqat 7 va undan ortiq o‘rindiqli mashinalar uchun. «Shahar liniyasi»ni olib tashlang yoki to‘g‘ri o‘rindiqlar sonini kiriting',
   '{p0} км · в пути ~{p1} · место от {p2} · вся машина {p3}': '{p0} km · yo‘lda ~{p1} · joy {p2} dan · butun mashina {p3}',
   '{p0} остановок · {p1}': '{p0} bekat · {p1}',
   'Багаж, детское кресло, ориентир': 'Yuk, bolalar o‘rindig‘i, mo‘ljal',
@@ -571,6 +573,8 @@ const Map<String, String> kUz = {
 
 const Map<String, String> kEn = {
   // «TaxiPark Маршрут»: межгород и линии
+  'Постоянный маршрут с остановками внутри города. Только машины на 7 и больше пассажирских мест': 'A fixed route with stops inside the city. Only cars with 7 or more passenger seats',
+  'Городская линия — только для машин на 7 и больше мест. Уберите «Городская линия» или укажите верное число мест': 'City lines are only for cars with 7 or more seats. Remove “City line” or enter the correct number of seats',
   '{p0} км · в пути ~{p1} · место от {p2} · вся машина {p3}': '{p0} km · ~{p1} on the road · seat from {p2} · whole car {p3}',
   '{p0} остановок · {p1}': '{p0} stops · {p1}',
   'Багаж, детское кресло, ориентир': 'Luggage, child seat, landmark',

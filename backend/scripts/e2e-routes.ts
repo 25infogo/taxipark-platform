@@ -34,7 +34,8 @@ async function routeDriver(A: string, services: string[], seats: number, name: s
 
 async function main() {
   const A = (await call('POST', '/auth/login', { phone: '+998900000000', password: 'admin12345' })).accessToken;
-  await call('PUT', '/admin/settings', { requireTaxiLicense: false }, A);
+  // основные сценарии линии проверяем на машине с 2 местами; правило «линия — от 7 мест» — в разделе 8
+  await call('PUT', '/admin/settings', { requireTaxiLicense: false, lineMinSeats: 2 }, A);
 
   console.log('\n1. Направления и водитель «Маршрута»');
   const dir = await call('POST', '/admin/routes/directions', { fromCity: `Ташкент-${rnd(3)}`, toCity: 'Бухара', fromLat: 41.2995, fromLng: 69.2401,
@@ -183,7 +184,45 @@ async function main() {
   r = await fail(call('POST', '/admin/routes/lines', { number: 'X', name: 'Одна остановка', seatPrice: 3000, stops: [{ name: 'А', lat: 1, lng: 1 }] }, A));
   ok(r.status === 400, 'линия меньше чем из 2 остановок не сохраняется');
 
-  await call('PUT', '/admin/settings', { requireTaxiLicense: true }, A);
+  console.log('\n8. Заказы только своим водителям: такси / межгород / линия (7 мест)');
+  await call('PUT', '/admin/settings', { lineMinSeats: 7 }, A);
+  {
+    const x = await login('DRIVER');
+    r = await fail(call('POST', '/driver/register', { name: 'Шесть Мест', licenseNumber: `AR${rnd()}`, services: ['LINE'],
+      car: { brand: 'Chevrolet', model: 'Damas', color: 'Белый', plate: `80 Q ${rnd(3)} QA`, year: 2022, seats: 6 } }, x.accessToken));
+    ok(r.status === 400 && /7 пассажирских/.test(r.text), 'анкета: линия на машине с 6 местами не принимается');
+  }
+  const L7 = await routeDriver(A, ['LINE'], 7, 'Седьмой Линейный');
+  ok(!!L7.id, 'анкета: линия на 7-местной машине принята');
+  r = await fail(call('PATCH', `/admin/drivers/${L7.id}`, { seats: 6 }, A));
+  ok(r.status === 400 && /у этой машины 6/.test(r.text), 'панель: линейному водителю нельзя поставить меньше 7 мест');
+  r = await fail(call('PATCH', `/admin/drivers/${D.id}`, { services: ['INTERCITY', 'LINE'], lineId: line.id }, A));
+  ok(r.status === 400, 'панель: линию нельзя подключить 4-местной машине межгорода');
+  r = await fail(call('POST', '/route-driver/line/start', { forward: true }, L.accessToken));
+  ok(r.status === 403 && /7 пассажирских/.test(r.text), 'водитель линии на 2-местной машине не выходит на линию, когда порог 7 мест');
+  const T = await login('DRIVER');
+  const T2 = { ...T, ...(await call('POST', '/driver/register', { name: 'Таксист Обычный', licenseNumber: `AR${rnd()}`,
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 T ${rnd(3)} TA`, year: 2022 } }, T.accessToken)) };
+  const tId = (await call('GET', '/me', undefined, T2.accessToken)).driver.id;
+  await call('PATCH', `/admin/drivers/${tId}`, { status: 'APPROVED' }, A);
+  r = await fail(call('GET', '/route-driver/requests', undefined, T2.accessToken));
+  ok(r.status === 403, 'водитель такси не видит заявки межгорода');
+  const ts = io(API, { auth: { token: T2.accessToken }, transports: ['websocket'] });
+  const isub = io(API, { auth: { token: D.accessToken }, transports: ['websocket'] });
+  await sleep(400);
+  const tAck: any = await ts.timeout(3000).emitWithAck('routes:subscribe', {}).catch(() => null);
+  const iAck: any = await isub.timeout(3000).emitWithAck('routes:subscribe', {}).catch(() => null);
+  ok(tAck?.ok === false && iAck?.ok === true, 'уведомления о заявках межгорода: таксисту — нет, водителю межгорода — да');
+  ts.close(); isub.close();
+  r = await fail(call('POST', '/admin/routes/trips', { directionId: dir.id, driverId: tId, departAt: new Date(Date.now() + 30 * 3600_000).toISOString() }, A));
+  ok(r.status === 403 && /Межгород не подключён/.test(r.text), 'оператор не может дать рейс межгорода водителю такси');
+  const anyOrder = (await call('GET', '/admin/orders', undefined, A))?.[0] ?? (await call('GET', '/admin/orders', undefined, A))?.items?.[0];
+  if (anyOrder?.id) {
+    r = await fail(call('POST', `/admin/orders/${anyOrder.id}/assign`, { driverId: D.id }, A));
+    ok(r.status === 400 && /не работает в такси/.test(r.text), 'заказ такси нельзя назначить водителю межгорода');
+  } else ok(true, '(нет заказов такси в базе — проверка назначения пропущена)');
+
+  await call('PUT', '/admin/settings', { requireTaxiLicense: true, lineMinSeats: 7 }, A);
   await call('PATCH', `/admin/routes/directions/${dir.id}`, { active: false }, A);
   await call('PATCH', `/admin/routes/directions/${rev.id}`, { active: false }, A);
   await call('PATCH', `/admin/routes/lines/${line.id}`, { active: false }, A);

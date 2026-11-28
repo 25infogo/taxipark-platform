@@ -237,8 +237,8 @@ async function main() {
   const routeSpec = [
     { name: 'Рустам Эргашев', car: ['Chevrolet', 'Lacetti', 'Белый', '80 H 515 AA', 2021], seats: 4, services: ['INTERCITY'] },
     { name: 'Олим Сафаров', car: ['Kia', 'Carnival', 'Чёрный', '80 J 909 BA', 2023], seats: 6, services: ['INTERCITY'] },
-    { name: 'Фарход Юсупов', car: ['Chevrolet', 'Damas', 'Белый', '80 K 120 CA', 2022], seats: 6, services: ['LINE'], line: L1.id },
-    { name: 'Шухрат Жураев', car: ['Chevrolet', 'Damas', 'Серебристый', '80 L 341 DA', 2021], seats: 6, services: ['LINE'], line: L2.id },
+    { name: 'Фарход Юсупов', car: ['Chevrolet', 'Damas', 'Белый', '80 K 120 CA', 2022], seats: 7, services: ['LINE'], line: L1.id },
+    { name: 'Шухрат Жураев', car: ['Chevrolet', 'Damas', 'Серебристый', '80 L 341 DA', 2021], seats: 7, services: ['LINE'], line: L2.id },
   ];
   const rd: any[] = [];
   for (const [i, d] of routeSpec.entries()) {

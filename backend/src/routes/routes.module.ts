@@ -182,7 +182,10 @@ export class RoutesController {
   noShow(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.r.board(needDriver(u), id, true); }
 
   @Get('route-driver/requests') @Auth('DRIVER')
-  requests() { return this.r.openRequests(); }
+  async requests(@CurrentUser() u: JwtUser) {
+    await this.r.driver(needDriver(u), 'INTERCITY'); // заявки межгорода видят только водители межгорода
+    return this.r.openRequests();
+  }
 
   @Post('route-driver/requests/:id/take') @Auth('DRIVER')
   take(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: TakeDto) { return this.r.takeRequest(needDriver(u), id, dto.departAt); }

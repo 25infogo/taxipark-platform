@@ -21,7 +21,6 @@ on:
       version: { description: 'Версия (1.2.0)', required: true }
       force: { description: 'Обязательное обновление (исправление безопасности)', type: boolean, default: false }
       changelog: { description: 'Что нового', required: false }
-      yandex_key: { description: 'Ключ Yandex MapKit Mobile SDK (пусто — секрет YANDEX_MAPKIT_KEY)', required: false, default: '' }
       api_url: { description: 'Адрес сервера для приложений (пусто — секрет API_URL)', required: false, default: 'http://192.168.1.5:3000' }
   # запасной запуск сборки: push в ветку build-apk (версия 1.0.0, адрес по умолчанию)
   push:
@@ -34,7 +33,6 @@ jobs:
       HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
       API: ${{ inputs.api_url || secrets.API_URL || 'http://192.168.1.5:3000' }}
       VERSION: ${{ inputs.version || '1.0.0' }}
-      MAPKIT_KEY: ${{ inputs.yandex_key || secrets.YANDEX_MAPKIT_KEY }}
     strategy:
       fail-fast: false   # ошибка одного приложения не отменяет сборку остальных
       matrix:
@@ -62,11 +60,8 @@ jobs:
           done
           # ключ Google Maps SDK (секрет GOOGLE_MAPS_ANDROID_KEY): если задан — приложение умеет переключаться на Google
           # ключ Yandex MapKit (секрет YANDEX_MAPKIT_KEY): без него карта в приложении будет пустой
-          if [ -n "$MAPKIT_KEY" ]; then
-            find android ios \( -name 'MainApplication.kt' -o -name 'AppDelegate.swift' \) | xargs -r sed -i "s/YOUR_YANDEX_MAPKIT_API_KEY/$MAPKIT_KEY/"
-            echo "Ключ MapKit подставлен: $(grep -rl "$MAPKIT_KEY" android ios | wc -l) файл(ов)"
-          else
-            echo "::warning::Ключ Yandex MapKit не задан — карта в приложении будет пустой"
+          if [ -n "${{ secrets.YANDEX_MAPKIT_KEY }}" ]; then
+            find android ios -name 'MainApplication.kt' -o -name 'AppDelegate.swift' | xargs -r sed -i "s/YOUR_YANDEX_MAPKIT_API_KEY/${{ secrets.YANDEX_MAPKIT_KEY }}/"
           fi
           GMAPS=0
           if [ -n "${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}" ]; then

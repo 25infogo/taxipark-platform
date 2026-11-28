@@ -227,6 +227,7 @@ const SETTINGS_META: Record<string, string> = {
   requireDocs: 'Выпускать на линию только с одобренными документами',
   requireTaxiLicense: 'Выпускать на линию только с действующей лицензией на такси',
   taxiLicenseWarnDays: 'Предупреждать об окончании лицензии за, дней',
+  lineMinSeats: 'Городские линии: машины не меньше чем на, пассажирских мест',
   telegramDriversGroupId: 'ID Telegram-группы водителей (для рассылки APK)',
   telegramClientsGroupId: 'ID Telegram-группы клиентов',
   autoSendReleases: 'Новую версию водительского приложения сразу отправлять в группу',

@@ -20,7 +20,7 @@ import type { Server, Socket } from 'socket.io';
 import { and, eq, or } from 'drizzle-orm';
 import type { JwtUser } from '../common/auth';
 import { DB, InjectDb } from '../common/infra';
-import { orders } from '../db/schema';
+import { drivers, orders } from '../db/schema';
 
 @Injectable()
 export class RealtimeService {
@@ -96,9 +96,12 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
 
   /** Приложение «Маршрут»: заявки на межгород в реальном времени. */
   @SubscribeMessage('routes:subscribe')
-  routes(@ConnectedSocket() socket: Socket) {
+  async routes(@ConnectedSocket() socket: Socket) {
     const user: JwtUser = socket.data.user;
-    if (user?.role !== 'DRIVER') return { ok: false };
+    if (user?.role !== 'DRIVER' || !user.driverId) return { ok: false };
+    // заявки межгорода получают только водители с услугой «Межгород»
+    const [d] = await this.db.select({ services: drivers.services, status: drivers.status }).from(drivers).where(eq(drivers.id, user.driverId));
+    if (!d || d.status !== 'APPROVED' || !d.services.includes('INTERCITY')) return { ok: false, error: 'Межгород не подключён' };
     socket.join('routes:intercity');
     return { ok: true };
   }

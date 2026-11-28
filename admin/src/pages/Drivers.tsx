@@ -73,6 +73,9 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
   const [lineId, setLineId] = useState<string>(driver.lineId ?? '');
   const [seats, setSeats] = useState<number>(driver.seats ?? 4);
   const { data: lineList } = useAsync(() => api<any[]>('/admin/routes/lines'), []);
+  const { data: st } = useAsync(() => api<any>('/admin/settings'), []);
+  const lineMin = Number(st?.lineMinSeats ?? 7);
+  const lineTooSmall = services.includes('LINE') && seats < lineMin;
   const review = async (id: string, status: 'APPROVED' | 'REJECTED') => {
     const comment = status === 'REJECTED' ? prompt('Причина (увидит водитель)') ?? undefined : undefined;
     try { const r = await api(`/admin/documents/${id}`, { method: 'PATCH', body: { status, comment } }); toast.ok(`Документы: ${DOCS_RU[r.docsStatus]}`); reloadDocs(); }
@@ -132,10 +135,12 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
           </select>
         )}
         <label>мест для пассажиров <input type="number" min={1} max={20} value={seats} onChange={(e) => setSeats(+e.target.value)} style={{ width: 64 }} /></label>
-        <button className="secondary" disabled={!services.length || (services.includes('LINE') && !lineId)}
+        <button className="secondary" disabled={!services.length || (services.includes('LINE') && !lineId) || lineTooSmall}
           onClick={() => save({ services, lineId: services.includes('LINE') ? lineId : null, seats }, 'Услуги сохранены')}>Сохранить</button>
       </div>
-      <p className="muted">Межгород и линия работают в отдельном приложении «TaxiPark Маршрут». Водитель без услуги «Такси» не выходит на линию в приложении такси. Места — без водителя; место 1 — переднее.</p>
+      {lineTooSmall && <p style={{ color: '#dc2626', margin: '4px 0' }}>Городские линии — только машины на {lineMin}+ пассажирских мест (у этой машины {seats}). Порог меняется в «Настройках».</p>}
+      <p className="muted">Заказы разделены: такси видят только водители с услугой «Такси», заявки межгорода — только водители «Межгорода», линии — только {lineMin}-местные машины.
+        Межгород и линия работают в отдельном приложении «TaxiPark Маршрут». Места — без водителя; место 1 — переднее.</p>
       <h4>Лицензия на такси</h4>
       <div className="actions">
         <span className={`lic ${LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].cls}`}>{LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].label}</span>

@@ -49,7 +49,7 @@ class _RouteRegisterScreenState extends State<RouteRegisterScreen> {
             contentPadding: EdgeInsets.zero,
             value: _services.contains('LINE'),
             title: Text(t('Городская линия')),
-            subtitle: Text(t('Постоянный маршрут с остановками внутри города')),
+            subtitle: Text(t('Постоянный маршрут с остановками внутри города. Только машины на 7 и больше пассажирских мест')),
             onChanged: (v) => setState(() => v! ? _services.add('LINE') : _services.remove('LINE')),
           ),
           const SizedBox(height: 12),
@@ -104,6 +104,10 @@ class _RouteRegisterScreenState extends State<RouteRegisterScreen> {
                 ? null
                 : () async {
                     if (!_form.currentState!.validate()) return;
+                    // линия — только вместительные машины; окончательно проверяет сервер (порог задаёт оператор)
+                    if (_services.contains('LINE') && _seats < 7) {
+                      throw ApiException(0, t('Городская линия — только для машин на 7 и больше мест. Уберите «Городская линия» или укажите верное число мест'));
+                    }
                     await context.read<RouteState>().register({
                       'name': _name.text.trim(),
                       'licenseNumber': _license.text.trim().toUpperCase(),

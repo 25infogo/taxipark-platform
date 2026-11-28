@@ -233,6 +233,11 @@ class AdminController {
   async assign(@Param('id') id: string, @Body() dto: AssignDto) {
     const [o] = await this.db.select().from(orders).where(eq(orders.id, id));
     if (!o) throw new NotFoundException();
+    // заказ такси — только водителю такси
+    const [d] = await this.db.select({ services: drivers.services }).from(drivers).where(eq(drivers.id, dto.driverId));
+    if (!d) throw new NotFoundException('Водитель не найден');
+    if (!(d.services ?? ['TAXI']).includes('TAXI'))
+      throw new BadRequestException('Этот водитель не работает в такси (только межгород или линия) — выберите водителя такси');
     return this.dispatch.assign(id, dto.driverId, ['SEARCHING', 'NO_DRIVERS', 'SCHEDULED']);
   }
 
@@ -280,6 +285,16 @@ class AdminController {
   @Patch('drivers/:id')
   async patchDriver(@Param('id') id: string, @Body() dto: DriverPatchDto) {
     const { classes, seats, ...all } = dto;
+    // услуги и машина: линия — только 7+ мест (настройка lineMinSeats)
+    if (dto.services?.includes('LINE') || seats) {
+      const [cur] = await this.db.select({ services: drivers.services, seats: cars.seats }).from(drivers)
+        .leftJoin(cars, eq(cars.driverId, drivers.id)).where(eq(drivers.id, id));
+      const willLine = (dto.services ?? cur?.services ?? []).includes('LINE');
+      const willSeats = seats ?? cur?.seats ?? 4;
+      const min = Number((await this.settings.get()).lineMinSeats ?? 7);
+      if (willLine && willSeats < min)
+        throw new BadRequestException(`Городские линии — только для машин на ${min} пассажирских мест и больше, у этой машины ${willSeats}`);
+    }
     // в DTO незаданные поля присутствуют со значением undefined — обновляем только переданные
     const rest = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
     if (Object.keys(rest).length) await this.db.update(drivers).set(rest).where(eq(drivers.id, id));

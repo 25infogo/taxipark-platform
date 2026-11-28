@@ -81,6 +81,7 @@ export const DEFAULT_SETTINGS = {
   smsOnArrive: false,                         // SMS клиенту, когда водитель на месте
   smsArriveText: 'TaxiPark: вас ожидает {car}, {plate}. Водитель {driver} {driverPhone}',
   // --- лицензия на такси
+  lineMinSeats: 7,                          // городские линии — только машины с таким числом пассажирских мест и больше
   requireTaxiLicense: true,                  // не выпускать на линию без действующей лицензии, подтверждённой оператором
   taxiLicenseWarnDays: 14,                   // предупреждать водителя за N дней до окончания срока
 };

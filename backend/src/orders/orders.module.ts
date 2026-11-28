@@ -8,14 +8,14 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { and, desc, eq } from 'drizzle-orm';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
-import { DB, InjectDb } from '../common/infra';
+import { DB, InjectDb, SettingsService } from '../common/infra';
 import { PointDto } from '../billing/billing.module';
 import { PresenceService } from '../core/presence.service';
 import { DispatchService } from '../core/dispatch.service';
 import { AuthService, AuthModule } from '../auth/auth.module';
 import { cars, drivers, driverTransactions, orderOffers, orders, users } from '../db/schema';
 import { OrdersService } from './orders.service';
-import { ForbiddenException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 
 class CreateOrderDto {
   @ValidateNested() @Type(() => PointDto) from: PointDto;
@@ -105,7 +105,7 @@ class ClientOrdersController {
 class DriverController {
   constructor(
     private orders: OrdersService, private presence: PresenceService, private dispatch: DispatchService,
-    private auth: AuthService, @InjectDb() private db: DB,
+    private auth: AuthService, @InjectDb() private db: DB, private settings: SettingsService,
   ) {}
 
   private id(u: JwtUser) {
@@ -118,6 +118,10 @@ class DriverController {
   async register(@CurrentUser() u: JwtUser, @Body() dto: DriverRegisterDto) {
     const [exists] = await this.db.select().from(drivers).where(eq(drivers.userId, u.sub));
     if (exists) throw new ConflictException('Анкета уже подана');
+    // городские линии — только вместительные машины (настройка lineMinSeats, по умолчанию 7)
+    const min = Number((await this.settings.get()).lineMinSeats ?? 7);
+    if (dto.services?.includes('LINE') && (dto.car.seats ?? 4) < min)
+      throw new BadRequestException(`Городские линии — только для машин на ${min} пассажирских мест и больше. Уберите «Городская линия» или укажите верное число мест`);
     const plate = dto.car.plate.toUpperCase().replace(/\s+/g, ' ').trim();
     await this.db.transaction(async (tx) => {
       const [me] = await tx.update(users).set({ name: dto.name, role: 'DRIVER' }).where(eq(users.id, u.sub)).returning({ tg: users.telegramId });

@@ -55,6 +55,10 @@ export class RoutesService {
       if (!d.d.services.includes(need))
         throw new ForbiddenException(need === 'INTERCITY' ? 'Межгород не подключён — обратитесь к оператору' : 'Работа на линии не подключена — обратитесь к оператору');
       const s = await this.settings.get();
+      // линии — только вместительные машины (по умолчанию 7 мест): задаёт оператор в настройках
+      const min = Number(s.lineMinSeats ?? 7);
+      if (need === 'LINE' && (d.car?.seats ?? 4) < min)
+        throw new ForbiddenException(`Городские линии — только для машин на ${min} пассажирских мест и больше`);
       const reason = s.requireTaxiLicense ? licenseBlockReason(d.d) : null;
       if (reason) throw new ForbiddenException(reason);
     }
@@ -374,7 +378,9 @@ export class RoutesService {
 
   // ================================================================ водитель: межгород
   async createTrip(driverId: string, dto: { directionId: string; departAt: string; seatsTotal?: number; wholeCarAllowed?: boolean; comment?: string }, byOperator = false) {
-    const d = await this.driver(driverId, byOperator ? undefined : 'INTERCITY');
+    // и водитель, и оператор: рейс межгорода — только водителю с услугой «Межгород»
+    const d = await this.driver(driverId, 'INTERCITY');
+    void byOperator;
     const [dir] = await this.db.select().from(directions).where(eq(directions.id, dto.directionId));
     if (!dir) throw new NotFoundException('Направление не найдено');
     const at = new Date(dto.departAt);
