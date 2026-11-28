@@ -34,6 +34,7 @@ jobs:
       API: ${{ inputs.api_url || secrets.API_URL || 'http://192.168.1.5:3000' }}
       VERSION: ${{ inputs.version || '1.0.0' }}
     strategy:
+      fail-fast: false   # ошибка одного приложения не отменяет сборку остальных
       matrix:
         include:
           - { app: driver, dir: driver_app }
