@@ -1,0 +1,38 @@
+# Развёртывание на VPS: поверх docker-compose.yml.
+#   docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build
+# Всё делает install-vps.sh. Отличия от локального запуска:
+#   • снаружи открыты только 80 и 443 (Caddy: HTTPS-сертификат Let's Encrypt выпускается и продлевается сам);
+#   • PostgreSQL, Redis, API и панель доступны только внутри Docker-сети;
+#   • пароль базы и адрес домена — из файла .env рядом с этим файлом (создаёт install-vps.sh).
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?задайте DB_PASSWORD в .env}
+    restart: always
+  redis:
+    restart: always
+  api:
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgresql://taxi:${DB_PASSWORD}@postgres:5432/taxipark
+      NODE_ENV: production
+    restart: always
+  admin:
+    ports: !reset []
+    restart: always
+  caddy:
+    image: caddy:2-alpine
+    depends_on: [admin]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?задайте DOMAIN в .env}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: always
+volumes:
+  caddy_data:
+  caddy_config:

@@ -74,7 +74,10 @@ export class AuthService {
       phone, codeHash: sha(code), expiresAt: new Date(Date.now() + 5 * 60_000),
     });
     await this.sms.send(phone, await this.sms.otpText(code), { kind: 'OTP', ttlSec: 300 });
-    const dev = (await this.sms.provider()) === 'console';
+    // код в ответе API — только для локальной проверки: на публичном сервере (PUBLIC_URL с https://)
+    // это позволило бы войти под любым номером. Явно разрешить/запретить: SMS_DEV_CODES=1/0.
+    const allowDev = process.env.SMS_DEV_CODES ? process.env.SMS_DEV_CODES === '1' : !/^https:/i.test(process.env.PUBLIC_URL ?? '');
+    const dev = allowDev && (await this.sms.provider()) === 'console';
     return { sent: true, ttlSec: 300, ...(dev ? { devCode: code } : {}) };
   }
 

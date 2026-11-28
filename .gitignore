@@ -9,3 +9,5 @@ backend/uploads/
 .demo-loaded
 startup-error.log
 taxipark-log.txt
+.env
+backups/

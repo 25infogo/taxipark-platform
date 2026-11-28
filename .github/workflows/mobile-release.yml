@@ -21,6 +21,7 @@ on:
       version: { description: 'Версия (1.2.0)', required: true }
       force: { description: 'Обязательное обновление (исправление безопасности)', type: boolean, default: false }
       changelog: { description: 'Что нового', required: false }
+      release_token: { description: 'RELEASE_TOKEN сервера для публикации APK на сайт (пусто — секрет RELEASE_TOKEN; нет — только Artifacts)', required: false, default: '' }
       yandex_key: { description: 'Ключ Yandex MapKit Mobile SDK (пусто — секрет YANDEX_MAPKIT_KEY)', required: false, default: '' }
       api_url: { description: 'Адрес сервера для приложений (пусто — секрет API_URL)', required: false, default: 'http://192.168.1.5:3000' }
   # запасной запуск сборки: push в ветку build-apk (версия 1.0.0, адрес по умолчанию)
@@ -31,7 +32,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     env:
-      HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
+      HAS_RELEASE_TOKEN: ${{ (inputs.release_token || secrets.RELEASE_TOKEN) != '' }}
+      RTOKEN: ${{ inputs.release_token || secrets.RELEASE_TOKEN }}
       API: ${{ inputs.api_url || secrets.API_URL || 'http://192.168.1.5:3000' }}
       VERSION: ${{ inputs.version || '1.0.0' }}
       MAPKIT_KEY: ${{ inputs.yandex_key || secrets.YANDEX_MAPKIT_KEY }}
@@ -88,8 +90,9 @@ jobs:
         working-directory: mobile/${{ matrix.dir }}
         run: |
           MIN=0; if [ "${{ inputs.force }}" = "true" ]; then MIN=${{ github.run_number }}; fi
-          curl -fsS -X POST "${{ secrets.API_URL }}/api/apps/releases/ci" \
-            -H "X-Release-Token: ${{ secrets.RELEASE_TOKEN }}" \
+          echo "::add-mask::$RTOKEN"
+          curl -fsS -X POST "$API/api/apps/releases/ci" \
+            -H "X-Release-Token: $RTOKEN" \
             -F app=${{ matrix.app }} -F platform=android -F version=$VERSION \
             -F build=${{ github.run_number }} -F minBuild=$MIN \
             -F "changelog=${{ inputs.changelog }}" \

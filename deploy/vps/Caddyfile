@@ -1,0 +1,24 @@
+# Caddy: HTTPS для домена и проксирование в панель (nginx панели сам отправляет /api, /download, /socket.io в API).
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode gzip
+	# APK до ~60 МБ и фото документов
+	request_body {
+		max_size 200MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	reverse_proxy admin:80
+}
+
+# Нужен ещё и www.домен? Добавьте DNS-запись www и раскомментируйте:
+# www.{$DOMAIN} {
+# 	redir https://{$DOMAIN}{uri} permanent
+# }
