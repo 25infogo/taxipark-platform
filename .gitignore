@@ -11,3 +11,4 @@ startup-error.log
 taxipark-log.txt
 .env
 backups/
+dump.rdb
