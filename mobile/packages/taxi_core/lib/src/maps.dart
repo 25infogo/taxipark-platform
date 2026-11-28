@@ -180,7 +180,7 @@ class TaxiMap extends StatelessWidget {
                 onCameraChanged!(pos.target.latitude, pos.target.longitude, finished, reason == y.CameraUpdateReason.gestures),
       );
 
-  static y.MapObject _toYandex(MapItem i) => switch (i) {
+  static y.MapObject _toYandex(MapItem i) => (switch (i) {
         MapPin p => y.PlacemarkMapObject(
             mapId: y.MapObjectId(p.id),
             point: y.Point(latitude: p.lat, longitude: p.lng),
@@ -204,7 +204,7 @@ class TaxiMap extends StatelessWidget {
             outlineColor: Colors.white,
             outlineWidth: 1.5,
           ),
-      };
+      }) as y.MapObject; // ветки — разные MapObject<T>, общий тип Dart выводит как Object
 }
 
 class _GoogleTaxiMap extends StatefulWidget {
@@ -423,7 +423,7 @@ class MapService {
               requestPointType: i == 0 || i == waypoints.length - 1 ? y.RequestPointType.wayPoint : y.RequestPointType.viaPoint,
             ),
         ],
-        drivingOptions: const y.DrivingOptions(initialAzimuth: 0, routesCount: 1, avoidTolls: true),
+        drivingOptions: const y.DrivingOptions(initialAzimuth: 0, routesCount: 1),
       );
       final res = await future;
       final route = res.routes?.firstOrNull;
