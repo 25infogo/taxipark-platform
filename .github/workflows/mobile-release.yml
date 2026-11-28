@@ -21,12 +21,18 @@ on:
       version: { description: 'Версия (1.2.0)', required: true }
       force: { description: 'Обязательное обновление (исправление безопасности)', type: boolean, default: false }
       changelog: { description: 'Что нового', required: false }
+      api_url: { description: 'Адрес сервера для приложений (пусто — секрет API_URL)', required: false, default: 'http://192.168.1.5:3000' }
+  # запасной запуск сборки: push в ветку build-apk (версия 1.0.0, адрес по умолчанию)
+  push:
+    branches: [build-apk]
 
 jobs:
   android:
     runs-on: ubuntu-latest
     env:
       HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
+      API: ${{ inputs.api_url || secrets.API_URL || 'http://192.168.1.5:3000' }}
+      VERSION: ${{ inputs.version || '1.0.0' }}
     strategy:
       matrix:
         include:
@@ -57,8 +63,8 @@ jobs:
             sed -i "s/YOUR_GOOGLE_MAPS_ANDROID_KEY/${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}/" android/app/src/main/res/values/google_maps.xml
             GMAPS=1
           fi
-          flutter build apk --release --build-name=${{ inputs.version }} --build-number=$BUILD \
-            --dart-define=API_URL=${{ secrets.API_URL }} \
+          flutter build apk --release --build-name=$VERSION --build-number=$BUILD \
+            --dart-define=API_URL=$API \
             --dart-define=PAYME_MERCHANT_ID=${{ secrets.PAYME_MERCHANT_ID }} \
             --dart-define=GOOGLE_MAPS=$GMAPS
       # APK всегда доступен для скачивания: Actions → запуск → Artifacts (нужно, если сервер на своём ПК и недоступен из интернета)
@@ -74,7 +80,7 @@ jobs:
           MIN=0; if [ "${{ inputs.force }}" = "true" ]; then MIN=${{ github.run_number }}; fi
           curl -fsS -X POST "${{ secrets.API_URL }}/api/apps/releases/ci" \
             -H "X-Release-Token: ${{ secrets.RELEASE_TOKEN }}" \
-            -F app=${{ matrix.app }} -F platform=android -F version=${{ inputs.version }} \
+            -F app=${{ matrix.app }} -F platform=android -F version=$VERSION \
             -F build=${{ github.run_number }} -F minBuild=$MIN \
             -F "changelog=${{ inputs.changelog }}" \
             -F file=@build/app/outputs/flutter-apk/app-release.apk
