@@ -202,6 +202,13 @@ function ConnectModal({ c, onClose }: { c: any; onClose: () => void }) {
   return (
     <Modal title={`Подключить: ${c.name}`} onClose={onClose}>
       <div className="lic-review">
+        {/(localhost|127\.0\.0\.1)/.test(c.url) && (
+          <div className="note warn" style={{ background: '#fde2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>
+            <b>В QR-коде адрес {c.url} — телефон к нему не подключится:</b> для телефона localhost — это он сам.
+            Укажите в <code>backend\.env</code> <code>PUBLIC_URL=http://IP-компьютера:3000</code> (например http://192.168.1.5:3000),
+            перезапустите <code>start-windows.bat</code> и нажмите «Новый QR».
+          </div>
+        )}
         <div style={{ textAlign: 'center' }}>{qr && <img src={qr} alt="QR-код подключения" style={{ width: 300 }} />}</div>
         <div>
           <ol className="steps-list">
