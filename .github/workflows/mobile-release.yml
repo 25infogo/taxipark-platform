@@ -140,6 +140,11 @@ jobs:
           done
           ls -la out
           cd out
+          # лимит GitHub на файл в git — 100 МБ: большие APK храним частями (собрать: cat имя.apk.part-* > имя.apk)
+          for f in *.apk; do
+            if [ "$(stat -c %s "$f")" -gt 95000000 ]; then split -b 90m -d "$f" "$f.part-" && rm "$f"; fi
+          done
+          ls -la
           printf 'Сборка %s от %s\nВерсия: %s\nСервер: %s\n' "${{ github.run_number }}" "$(date -u '+%Y-%m-%d %H:%M UTC')" "${{ inputs.version || '1.0.0' }}" "${{ inputs.api_url || 'по умолчанию' }}" > README.txt
           git init -q -b apk-builds
           git -c user.name=ci -c user.email=ci@taxipark add -A
