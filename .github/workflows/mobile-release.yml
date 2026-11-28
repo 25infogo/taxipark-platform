@@ -107,3 +107,30 @@ jobs:
         with:
           name: sms-gateway-apk
           path: mobile/sms_gateway_app/app/build/outputs/apk/release/app-release.apk
+
+  # Готовые APK кладутся в ветку apk-builds этого же (приватного) репозитория — их можно скачать
+  # прямо с GitHub (Code → ветка apk-builds) или через git, даже если хранилище Artifacts недоступно.
+  apk-branch:
+    needs: [android, sms-gateway]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: art }
+      - name: Публикация в ветку apk-builds
+        run: |
+          mkdir out
+          for d in art/*; do
+            n=$(basename "$d" | sed 's/-apk$//')
+            f=$(find "$d" -name '*.apk' | head -1)
+            [ -n "$f" ] && cp "$f" "out/$n.apk"
+          done
+          ls -la out
+          cd out
+          printf 'Сборка %s от %s\nВерсия: %s\nСервер: %s\n' "${{ github.run_number }}" "$(date -u '+%Y-%m-%d %H:%M UTC')" "${{ inputs.version || '1.0.0' }}" "${{ inputs.api_url || 'по умолчанию' }}" > README.txt
+          git init -q -b apk-builds
+          git -c user.name=ci -c user.email=ci@taxipark add -A
+          git -c user.name=ci -c user.email=ci@taxipark commit -qm "APK, сборка ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk-builds
