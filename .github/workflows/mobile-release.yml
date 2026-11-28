@@ -68,7 +68,7 @@ jobs:
             sed -i "s/YOUR_GOOGLE_MAPS_ANDROID_KEY/${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}/" android/app/src/main/res/values/google_maps.xml
             GMAPS=1
           fi
-          flutter build apk --release --build-name=$VERSION --build-number=$BUILD \
+          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --build-name=$VERSION --build-number=$BUILD \
             --dart-define=API_URL=$API \
             --dart-define=PAYME_MERCHANT_ID=${{ secrets.PAYME_MERCHANT_ID }} \
             --dart-define=GOOGLE_MAPS=$GMAPS
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: taxipark-${{ matrix.app }}-apk
-          path: mobile/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-release.apk
+          path: mobile/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-*-release.apk
       - name: Публикация на сервер
         if: env.HAS_RELEASE_TOKEN == 'true'
         continue-on-error: true   # сервер может быть недоступен из интернета — APK всё равно есть в Artifacts
@@ -88,7 +88,7 @@ jobs:
             -F app=${{ matrix.app }} -F platform=android -F version=$VERSION \
             -F build=${{ github.run_number }} -F minBuild=$MIN \
             -F "changelog=${{ inputs.changelog }}" \
-            -F file=@build/app/outputs/flutter-apk/app-release.apk
+            -F file=@build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
   # APK SMS-шлюза (нативное Android-приложение). Ставится вручную на 1–3 телефона с SIM:
   # скачайте из вкладки Actions → этот запуск → Artifacts → sms-gateway-apk.
@@ -122,10 +122,17 @@ jobs:
       - name: Публикация в ветку apk-builds
         run: |
           mkdir out
+          # arm64-v8a — современные телефоны (почти все), armeabi-v7a — старые 32-битные
           for d in art/*; do
             n=$(basename "$d" | sed 's/-apk$//')
-            f=$(find "$d" -name '*.apk' | head -1)
-            [ -n "$f" ] && cp "$f" "out/$n.apk"
+            for f in $(find "$d" -name '*.apk'); do
+              b=$(basename "$f")
+              case "$b" in
+                *arm64*) cp "$f" "out/$n.apk" ;;
+                *armeabi*) cp "$f" "out/$n-old-phones.apk" ;;
+                *) cp "$f" "out/$n.apk" ;;
+              esac
+            done
           done
           ls -la out
           cd out
