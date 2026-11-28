@@ -54,6 +54,10 @@ jobs:
         run: |
           flutter create --org uz.taxipark --platforms android,ios . >/dev/null
           flutter pub get
+          # Yandex MapKit требует Android 8.0+ (minSdk 26); файл Gradle создаётся flutter create — правим после генерации
+          for f in android/app/build.gradle.kts android/app/build.gradle; do
+            if [ -f "$f" ]; then sed -i -E 's/minSdk(Version)? *=? *flutter\.minSdkVersion/minSdk = 26/' "$f"; grep -n "minSdk" "$f"; fi
+          done
           # ключ Google Maps SDK (секрет GOOGLE_MAPS_ANDROID_KEY): если задан — приложение умеет переключаться на Google
           # ключ Yandex MapKit (секрет YANDEX_MAPKIT_KEY): без него карта в приложении будет пустой
           if [ -n "${{ secrets.YANDEX_MAPKIT_KEY }}" ]; then
