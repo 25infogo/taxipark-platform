@@ -54,7 +54,8 @@ jobs:
       - name: Сборка APK
         working-directory: mobile/${{ matrix.dir }}
         env:
-          BUILD: ${{ github.run_number }}
+          # номер сборки растёт всегда: прежние раздельные APK имели номера 1000+/2000+
+          RUN_NO: ${{ github.run_number }}
         run: |
           flutter create --org uz.taxipark --platforms android,ios . >/dev/null
           flutter pub get
@@ -75,7 +76,7 @@ jobs:
             sed -i "s/YOUR_GOOGLE_MAPS_ANDROID_KEY/${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}/" android/app/src/main/res/values/google_maps.xml
             GMAPS=1
           fi
-          flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64 --build-name=$VERSION --build-number=$BUILD \
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-name=$VERSION --build-number=$((RUN_NO + 3000)) \
             --dart-define=API_URL=$API \
             --dart-define=PAYME_MERCHANT_ID=${{ secrets.PAYME_MERCHANT_ID }} \
             --dart-define=GOOGLE_MAPS=$GMAPS
@@ -83,20 +84,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: taxipark-${{ matrix.app }}-apk
-          path: mobile/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-*-release.apk
+          path: mobile/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-release.apk
       - name: Публикация на сервер
         if: env.HAS_RELEASE_TOKEN == 'true'
         continue-on-error: true   # сервер может быть недоступен из интернета — APK всё равно есть в Artifacts
         working-directory: mobile/${{ matrix.dir }}
         run: |
-          MIN=0; if [ "${{ inputs.force }}" = "true" ]; then MIN=${{ github.run_number }}; fi
+          B=$(( ${{ github.run_number }} + 3000 ))
+          MIN=0; if [ "${{ inputs.force }}" = "true" ]; then MIN=$B; fi
           echo "::add-mask::$RTOKEN"
           curl -fsS -X POST "$API/api/apps/releases/ci" \
             -H "X-Release-Token: $RTOKEN" \
             -F app=${{ matrix.app }} -F platform=android -F version=$VERSION \
-            -F build=${{ github.run_number }} -F minBuild=$MIN \
+            -F build=$B -F minBuild=$MIN \
             -F "changelog=${{ inputs.changelog }}" \
-            -F file=@build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            -F file=@build/app/outputs/flutter-apk/app-release.apk
 
   # APK SMS-шлюза (нативное Android-приложение). Ставится вручную на 1–3 телефона с SIM:
   # скачайте из вкладки Actions → этот запуск → Artifacts → sms-gateway-apk.
@@ -130,17 +132,11 @@ jobs:
       - name: Публикация в ветку apk-builds
         run: |
           mkdir out
-          # arm64-v8a — современные телефоны (почти все), armeabi-v7a — старые 32-битные
+          # один APK на все телефоны Android 8+: внутри код для 32-битных (armeabi-v7a) и 64-битных (arm64-v8a)
           for d in art/*; do
             n=$(basename "$d" | sed 's/-apk$//')
-            for f in $(find "$d" -name '*.apk'); do
-              b=$(basename "$f")
-              case "$b" in
-                *arm64*) cp "$f" "out/$n.apk" ;;
-                *armeabi*) cp "$f" "out/$n-old-phones.apk" ;;
-                *) cp "$f" "out/$n.apk" ;;
-              esac
-            done
+            f=$(find "$d" -name '*.apk' | head -1)
+            [ -n "$f" ] && cp "$f" "out/$n.apk"
           done
           ls -la out
           cd out
