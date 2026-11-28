@@ -1,0 +1,104 @@
+import { useEffect, useState } from 'react';
+import { api, auth, realtime } from './api';
+import { useToast } from './ui';
+import LiveMap from './pages/LiveMap';
+import Orders from './pages/Orders';
+import Drivers from './pages/Drivers';
+import RoutesPage from './pages/Routes';
+import { Analytics, Clients, Dashboard, Promo, Settings, Tariffs } from './pages/Directory';
+import { GlobalAlerts, ModeSwitch, PhoneLookup } from './pages/Alerts';
+import { Broadcasts, Payouts, Support } from './pages/Ops';
+import Zones from './pages/Zones';
+import { Apps, System } from './pages/AppsSystem';
+import TelegramBot from './pages/TelegramBot';
+import Licenses from './pages/Licenses';
+import SmsGateway from './pages/SmsGateway';
+import Maps from './pages/Maps';
+import UpdatesButton from './UpdatesButton';
+
+const PAGES = [
+  { id: 'dashboard', label: 'Сводка', el: <Dashboard /> },
+  { id: 'map', label: 'Карта', el: <LiveMap /> },
+  { id: 'orders', label: 'Заказы', el: <Orders /> },
+  { id: 'drivers', label: 'Водители', el: <Drivers /> },
+  { id: 'licenses', label: 'Лицензии', el: <Licenses /> },
+  { id: 'routes', label: 'Межгород и линии', el: <RoutesPage /> },
+  { id: 'support', label: 'Поддержка', el: <Support /> },
+  { id: 'clients', label: 'Клиенты и бонусы', el: <Clients /> },
+  { id: 'payouts', label: 'Выплаты и платежи', el: <Payouts /> },
+  { id: 'broadcasts', label: 'Рассылки', el: <Broadcasts /> },
+  { id: 'analytics', label: 'Аналитика и Excel', el: <Analytics /> },
+  { id: 'tariffs', label: 'Тарифы', el: <Tariffs />, admin: true },
+  { id: 'zones', label: 'Зоны', el: <Zones />, admin: true },
+  { id: 'promo', label: 'Промокоды', el: <Promo />, admin: true },
+  { id: 'apps', label: 'Приложения', el: <Apps /> },
+  { id: 'telegram', label: 'Telegram-бот', el: <TelegramBot /> },
+  { id: 'sms', label: 'SMS-шлюз', el: <SmsGateway /> },
+  { id: 'maps', label: 'Карты', el: <Maps /> },
+  { id: 'settings', label: 'Настройки', el: <Settings />, admin: true },
+  { id: 'system', label: 'Система', el: <System />, admin: true },
+];
+
+function Login() {
+  const toast = useToast();
+  const [phone, setPhone] = useState('+998');
+  const [password, setPassword] = useState('');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const r = await api('/auth/login', { method: 'POST', body: { phone, password } });
+      auth.set(r.accessToken, r.refreshToken, r.role);
+      location.reload();
+    } catch (err) { toast.err(err); }
+  };
+  return (
+    <div className="login">
+      {toast.node}
+      <form onSubmit={submit} className="card">
+        <h2>TaxiPark · диспетчерская</h2>
+        <label>Телефон<input value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+        <label>Пароль<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <button type="submit">Войти</button>
+      </form>
+    </div>
+  );
+}
+
+export default function App() {
+  const [page, setPage] = useState(() => location.hash.slice(1) || 'dashboard');
+  const [connected, setConnected] = useState(false);
+  const [licPending, setLicPending] = useState(0);
+  useEffect(() => { location.hash = page; }, [page]);
+  useEffect(() => {
+    if (!auth.token) return;
+    const s = realtime();
+    const on = () => setConnected(true), off = () => setConnected(false);
+    s.on('connect', on); s.on('disconnect', off);
+    setConnected(s.connected);
+    const lic = () => api('/admin/taxi-licenses', { query: { status: 'PENDING' } }).then((r) => setLicPending(r.counts.pending)).catch(() => null);
+    lic(); s.on('license:new', lic); s.on('license:update', lic);
+    return () => { s.off('connect', on); s.off('disconnect', off); s.off('license:new', lic); s.off('license:update', lic); };
+  }, []);
+  if (!auth.token) return <Login />;
+  const isAdmin = auth.role === 'ADMIN';
+  const pages = PAGES.filter((p) => !p.admin || isAdmin);
+  const current = pages.find((p) => p.id === page) ?? pages[0];
+  return (
+    <div className="layout">
+      <aside>
+        <div className="logo">TaxiPark</div>
+        <nav>{pages.map((p) => <a key={p.id} className={p.id === current.id ? 'active' : ''} onClick={() => setPage(p.id)}>{p.label}{p.id === 'licenses' && licPending > 0 && <span className="nav-count">{licPending}</span>}</a>)}</nav>
+        <div className="foot">
+          <span className={`conn ${connected ? 'on' : ''}`}>{connected ? 'online' : 'offline'}</span>
+          <span>{isAdmin ? 'Администратор' : 'Диспетчер'}</span>
+          <a onClick={() => { auth.clear(); location.reload(); }}>Выйти</a>
+        </div>
+      </aside>
+      <main>
+        <GlobalAlerts />
+        <div className="topbar"><ModeSwitch /><PhoneLookup /><UpdatesButton go={setPage} /></div>
+        <div key={current.id}><h1>{current.label}</h1>{current.el}</div>
+      </main>
+    </div>
+  );
+}

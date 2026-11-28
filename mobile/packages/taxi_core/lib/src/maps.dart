@@ -1,0 +1,446 @@
+// Слой карт приложений: Яндекс MapKit или Google Maps — по переключателю в админ-панели («Карты»).
+//
+// Экраны работают только с типами этого файла (MapPoint, MapItem, TaxiMap, TaxiMapController, MapService)
+// и не знают, какой SDK под ними. Провайдер читается с сервера при запуске (/api/maps/config) и запоминается.
+//
+// Яндекс: карта, поиск, маршруты — напрямую через MapKit (ключ в MainApplication.kt / AppDelegate.swift).
+// Google: карта — Maps SDK (ключ GOOGLE_MAPS_ANDROID_KEY / GOOGLE_MAPS_IOS_KEY при сборке), а поиск адресов,
+// геокодер и маршруты — через сервер TaxiPark (серверный ключ не хранится в приложении, расход учитывается).
+// Приложение переключается на Google, только если собрано с --dart-define=GOOGLE_MAPS=1 (в сборке есть ключ SDK);
+// иначе остаётся на Яндексе даже при включённом Google в панели.
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:yandex_mapkit/yandex_mapkit.dart' as y;
+
+import 'api.dart';
+import 'config.dart';
+import 'models.dart';
+
+enum MapProviderKind { yandex, google }
+
+/// Какие карты использовать. Загружается до runApp: MapProviderConfig.load(api).
+class MapProviderConfig {
+  static MapProviderKind current = MapProviderKind.yandex;
+  static const googleBuilt = bool.fromEnvironment('GOOGLE_MAPS');
+  static bool get isGoogle => current == MapProviderKind.google;
+
+  static Future<void> load(Api api) async {
+    final prefs = await SharedPreferences.getInstance();
+    var name = prefs.getString('map_provider') ?? 'yandex';
+    try {
+      final r = await api.get('/maps/config').timeout(const Duration(seconds: 4));
+      name = r['provider'] ?? 'yandex';
+      await prefs.setString('map_provider', name);
+    } catch (_) {/* нет сети — последний известный выбор */}
+    current = name == 'google' && googleBuilt ? MapProviderKind.google : MapProviderKind.yandex;
+    MapService.api = api;
+  }
+}
+
+class MapPoint {
+  final double lat, lng;
+  const MapPoint(this.lat, this.lng);
+}
+
+MapPoint toPoint(double lat, double lng) => MapPoint(lat, lng);
+
+class RouteInfo {
+  final List<MapPoint> points;
+  final int distanceM;
+  final int durationS;
+  const RouteInfo(this.points, this.distanceM, this.durationS);
+}
+
+class AddressSuggestion {
+  final String title;
+  final String? subtitle;
+  final String searchText;
+  final MapPoint? center;
+  final String? placeId; // Google: координаты запрашиваются при выборе
+  const AddressSuggestion(this.title, this.subtitle, this.searchText, this.center, {this.placeId});
+}
+
+// ---------------------------------------------------------------- объекты карты
+sealed class MapItem {
+  final String id;
+  const MapItem(this.id);
+}
+
+class MapPin extends MapItem {
+  final double lat, lng, scale;
+  final String asset;
+  const MapPin(super.id, this.lat, this.lng, this.asset, {this.scale = 0.6});
+}
+
+class MapCar extends MapItem {
+  final double lat, lng, heading;
+  final String asset;
+  const MapCar(super.id, this.lat, this.lng, this.heading, this.asset);
+}
+
+class MapLine extends MapItem {
+  final List<MapPoint> points;
+  final Color color;
+  const MapLine(super.id, this.points, {this.color = const Color(0xFF21201F)});
+}
+
+/// Фабрика объектов карты (имена сохранены — экраны не менялись).
+class MapObjects {
+  static MapItem pin(String id, double lat, double lng, String asset, {double scale = 0.6}) => MapPin(id, lat, lng, asset, scale: scale);
+  static MapItem car(String id, double lat, double lng, double heading, String asset) => MapCar(id, lat, lng, heading, asset);
+  static MapItem route(String id, List<MapPoint> points, {Color color = const Color(0xFF21201F)}) => MapLine(id, points, color: color);
+}
+
+// ---------------------------------------------------------------- управление камерой
+abstract class TaxiMapController {
+  Future<void> moveTo(double lat, double lng, {double zoom = 16, bool animate = true});
+  Future<void> fit(List<MapPoint> pts);
+}
+
+({double minLat, double maxLat, double minLng, double maxLng}) _bounds(List<MapPoint> pts) {
+  double minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+  for (final p in pts) {
+    minLat = min(minLat, p.lat); maxLat = max(maxLat, p.lat);
+    minLng = min(minLng, p.lng); maxLng = max(maxLng, p.lng);
+  }
+  return (minLat: minLat, maxLat: maxLat, minLng: minLng, maxLng: maxLng);
+}
+
+class _YandexCtl implements TaxiMapController {
+  final y.YandexMapController c;
+  _YandexCtl(this.c);
+  @override
+  Future<void> moveTo(double lat, double lng, {double zoom = 16, bool animate = true}) => c.moveCamera(
+        y.CameraUpdate.newCameraPosition(y.CameraPosition(target: y.Point(latitude: lat, longitude: lng), zoom: zoom)),
+        animation: animate ? const y.MapAnimation(type: y.MapAnimationType.smooth, duration: 0.4) : null,
+      );
+  @override
+  Future<void> fit(List<MapPoint> pts) async {
+    if (pts.isEmpty) return;
+    if (pts.length == 1) return moveTo(pts.first.lat, pts.first.lng);
+    final b = _bounds(pts);
+    const pad = 0.004;
+    await c.moveCamera(
+      y.CameraUpdate.newGeometry(y.Geometry.fromBoundingBox(y.BoundingBox(
+        southWest: y.Point(latitude: b.minLat - pad, longitude: b.minLng - pad),
+        northEast: y.Point(latitude: b.maxLat + pad, longitude: b.maxLng + pad),
+      ))),
+      animation: const y.MapAnimation(type: y.MapAnimationType.smooth, duration: 0.5),
+    );
+  }
+}
+
+class _GoogleCtl implements TaxiMapController {
+  final g.GoogleMapController c;
+  final void Function() onProgrammatic; // движение камеры не от пальца пользователя
+  _GoogleCtl(this.c, this.onProgrammatic);
+  @override
+  Future<void> moveTo(double lat, double lng, {double zoom = 16, bool animate = true}) {
+    onProgrammatic();
+    final u = g.CameraUpdate.newCameraPosition(g.CameraPosition(target: g.LatLng(lat, lng), zoom: zoom));
+    return animate ? c.animateCamera(u) : c.moveCamera(u);
+  }
+  @override
+  Future<void> fit(List<MapPoint> pts) async {
+    if (pts.isEmpty) return;
+    if (pts.length == 1) return moveTo(pts.first.lat, pts.first.lng);
+    final b = _bounds(pts);
+    onProgrammatic();
+    await c.animateCamera(g.CameraUpdate.newLatLngBounds(
+      g.LatLngBounds(southwest: g.LatLng(b.minLat, b.minLng), northeast: g.LatLng(b.maxLat, b.maxLng)), 70));
+  }
+}
+
+// ---------------------------------------------------------------- виджет карты
+typedef CameraChanged = void Function(double lat, double lng, bool finished, bool byUser);
+
+class TaxiMap extends StatelessWidget {
+  final List<MapItem> items;
+  final void Function(TaxiMapController c) onCreated;
+  final CameraChanged? onCameraChanged;
+  final bool nightMode;
+  const TaxiMap({super.key, required this.items, required this.onCreated, this.onCameraChanged, this.nightMode = false});
+
+  @override
+  Widget build(BuildContext context) => MapProviderConfig.isGoogle
+      ? _GoogleTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
+      : _yandex();
+
+  Widget _yandex() => y.YandexMap(
+        nightModeEnabled: nightMode,
+        onMapCreated: (c) => onCreated(_YandexCtl(c)),
+        mapObjects: items.map(_toYandex).toList(),
+        onCameraPositionChanged: onCameraChanged == null
+            ? null
+            : (pos, reason, finished) =>
+                onCameraChanged!(pos.target.latitude, pos.target.longitude, finished, reason == y.CameraUpdateReason.gestures),
+      );
+
+  static y.MapObject _toYandex(MapItem i) => switch (i) {
+        MapPin p => y.PlacemarkMapObject(
+            mapId: y.MapObjectId(p.id),
+            point: y.Point(latitude: p.lat, longitude: p.lng),
+            opacity: 1,
+            icon: y.PlacemarkIcon.single(y.PlacemarkIconStyle(
+              image: y.BitmapDescriptor.fromAssetImage(p.asset), scale: p.scale, anchor: const Offset(0.5, 1))),
+          ),
+        MapCar c => y.PlacemarkMapObject(
+            mapId: y.MapObjectId(c.id),
+            point: y.Point(latitude: c.lat, longitude: c.lng),
+            opacity: 1,
+            direction: c.heading,
+            icon: y.PlacemarkIcon.single(y.PlacemarkIconStyle(
+              image: y.BitmapDescriptor.fromAssetImage(c.asset), scale: 0.5, rotationType: y.RotationType.rotate)),
+          ),
+        MapLine l => y.PolylineMapObject(
+            mapId: y.MapObjectId(l.id),
+            polyline: y.Polyline(points: l.points.map((p) => y.Point(latitude: p.lat, longitude: p.lng)).toList()),
+            strokeColor: l.color,
+            strokeWidth: 4.5,
+            outlineColor: Colors.white,
+            outlineWidth: 1.5,
+          ),
+      };
+}
+
+class _GoogleTaxiMap extends StatefulWidget {
+  final List<MapItem> items;
+  final void Function(TaxiMapController c) onCreated;
+  final CameraChanged? onCameraChanged;
+  final bool nightMode;
+  const _GoogleTaxiMap({required this.items, required this.onCreated, this.onCameraChanged, required this.nightMode});
+  @override
+  State<_GoogleTaxiMap> createState() => _GoogleTaxiMapState();
+}
+
+class _GoogleTaxiMapState extends State<_GoogleTaxiMap> {
+  static final Map<String, g.BitmapDescriptor> _icons = {};
+  g.CameraPosition? _last;
+  DateTime _programmaticUntil = DateTime(2000);
+
+  Future<g.BitmapDescriptor> _icon(String asset, double width) async {
+    final k = '$asset@$width';
+    return _icons[k] ??= await g.BitmapDescriptor.asset(const ImageConfiguration(), asset, width: width);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _preload();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GoogleTaxiMap old) {
+    super.didUpdateWidget(old);
+    _preload();
+  }
+
+  /// Иконки грузятся асинхронно; до загрузки — стандартный маркер, затем перерисовка.
+  void _preload() {
+    for (final i in widget.items) {
+      final (asset, w) = switch (i) { MapPin p => (p.asset, 60 * p.scale), MapCar c => (c.asset, 40.0), _ => ('', 0.0) };
+      if (asset.isEmpty || _icons.containsKey('$asset@$w')) continue;
+      _icon(asset, w).then((_) { if (mounted) setState(() {}); }).catchError((_) {/* нет картинки — стандартный маркер */});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final markers = <g.Marker>{};
+    final lines = <g.Polyline>{};
+    for (final i in widget.items) {
+      switch (i) {
+        case MapPin p:
+          markers.add(g.Marker(markerId: g.MarkerId(p.id), position: g.LatLng(p.lat, p.lng), anchor: const Offset(0.5, 1),
+              icon: _icons['${p.asset}@${60 * p.scale}'] ?? g.BitmapDescriptor.defaultMarker));
+        case MapCar c:
+          markers.add(g.Marker(markerId: g.MarkerId(c.id), position: g.LatLng(c.lat, c.lng), anchor: const Offset(0.5, 0.5),
+              rotation: c.heading, flat: true, zIndex: 2, icon: _icons['${c.asset}@40.0'] ?? g.BitmapDescriptor.defaultMarker));
+        case MapLine l:
+          lines.add(g.Polyline(polylineId: g.PolylineId(l.id), points: l.points.map((p) => g.LatLng(p.lat, p.lng)).toList(),
+              color: l.color, width: 5, jointType: g.JointType.round, startCap: g.Cap.roundCap, endCap: g.Cap.roundCap));
+      }
+    }
+    return g.GoogleMap(
+      initialCameraPosition: const g.CameraPosition(target: g.LatLng(AppConfig.defaultLat, AppConfig.defaultLng), zoom: 14),
+      markers: markers,
+      polylines: lines,
+      style: widget.nightMode ? _nightStyle : null,
+      myLocationButtonEnabled: false,
+      zoomControlsEnabled: false,
+      compassEnabled: false,
+      mapToolbarEnabled: false,
+      trafficEnabled: true,
+      buildingsEnabled: true,
+      onMapCreated: (c) => widget.onCreated(_GoogleCtl(c, () => _programmaticUntil = DateTime.now().add(const Duration(milliseconds: 1200)))),
+      onCameraMoveStarted: () {
+        final p = _last;
+        if (p != null) widget.onCameraChanged?.call(p.target.latitude, p.target.longitude, false, DateTime.now().isAfter(_programmaticUntil));
+      },
+      onCameraMove: (p) => _last = p,
+      onCameraIdle: () {
+        final p = _last;
+        if (p != null) widget.onCameraChanged?.call(p.target.latitude, p.target.longitude, true, DateTime.now().isAfter(_programmaticUntil));
+      },
+    );
+  }
+}
+
+const _nightStyle = '[{"elementType":"geometry","stylers":[{"color":"#242f3e"}]},'
+    '{"elementType":"labels.text.fill","stylers":[{"color":"#a0a8b4"}]},'
+    '{"elementType":"labels.text.stroke","stylers":[{"color":"#242f3e"}]},'
+    '{"featureType":"road","elementType":"geometry","stylers":[{"color":"#38414e"}]},'
+    '{"featureType":"road.highway","elementType":"geometry","stylers":[{"color":"#746855"}]},'
+    '{"featureType":"water","elementType":"geometry","stylers":[{"color":"#17263c"}]},'
+    '{"featureType":"poi","stylers":[{"visibility":"off"}]}]';
+
+// ---------------------------------------------------------------- поиск, геокодер, маршруты
+class MapService {
+  static Api? api;
+  static String? _session; // Google: одна сессия подсказок = одна оплачиваемая сессия до выбора адреса
+
+  static final _box = y.BoundingBox(
+    southWest: y.Point(latitude: AppConfig.searchBoxSw[0], longitude: AppConfig.searchBoxSw[1]),
+    northEast: y.Point(latitude: AppConfig.searchBoxNe[0], longitude: AppConfig.searchBoxNe[1]),
+  );
+
+  static String _newSession() {
+    final r = Random.secure();
+    return List.generate(24, (_) => r.nextInt(16).toRadixString(16)).join();
+  }
+
+  /// Обратное геокодирование: адрес по точке центра карты.
+  static Future<String?> addressAt(double lat, double lng) async {
+    if (MapProviderConfig.isGoogle) {
+      try {
+        return (await api!.get('/geo/reverse', {'lat': lat, 'lng': lng}))['address'];
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final (_, future) = await y.YandexSearch.searchByPoint(
+        point: y.Point(latitude: lat, longitude: lng),
+        zoom: 17,
+        searchOptions: const y.SearchOptions(searchType: y.SearchType.geo, resultPageSize: 1),
+      );
+      final res = await future;
+      return res.items?.firstOrNull?.name; // «улица Бахоуддина Накшбанда, 25»
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Подсказки при вводе адреса (в пределах области).
+  static Future<List<AddressSuggestion>> suggest(String text, {MapPoint? user}) async {
+    if (text.trim().length < 2) return [];
+    if (MapProviderConfig.isGoogle) {
+      try {
+        _session ??= _newSession();
+        final r = await api!.get('/geo/suggest', {
+          'q': text, 'session': _session,
+          if (user != null) 'lat': user.lat,
+          if (user != null) 'lng': user.lng,
+        });
+        return (r as List)
+            .map((i) => AddressSuggestion(i['title'] ?? '', i['subtitle'], i['title'] ?? '', null, placeId: i['placeId']))
+            .toList();
+      } catch (_) {
+        return [];
+      }
+    }
+    try {
+      final (_, future) = await y.YandexSuggest.getSuggestions(
+        text: text,
+        boundingBox: _box,
+        suggestOptions: y.SuggestOptions(
+          suggestType: y.SuggestType.geo, suggestWords: true,
+          userPosition: user == null ? null : y.Point(latitude: user.lat, longitude: user.lng)),
+      );
+      final res = await future;
+      return (res.items ?? [])
+          .map((i) => AddressSuggestion(i.title, i.subtitle, i.searchText,
+              i.center == null ? null : MapPoint(i.center!.latitude, i.center!.longitude)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Координаты выбранной подсказки.
+  static Future<GeoPoint?> resolve(AddressSuggestion s) async {
+    if (s.center != null) return GeoPoint(s.title, s.center!.lat, s.center!.lng);
+    if (MapProviderConfig.isGoogle && s.placeId != null) {
+      try {
+        final r = await api!.get('/geo/place/${s.placeId}', {if (_session != null) 'session': _session});
+        _session = null; // сессия завершена выбором адреса
+        return GeoPoint(s.title, (r['lat'] as num).toDouble(), (r['lng'] as num).toDouble());
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final (_, future) = await y.YandexSearch.searchByText(
+        searchText: s.searchText,
+        geometry: y.Geometry.fromBoundingBox(_box),
+        searchOptions: const y.SearchOptions(searchType: y.SearchType.geo, resultPageSize: 1),
+      );
+      final res = await future;
+      final p = res.items?.firstOrNull?.geometry.firstOrNull?.point;
+      if (p == null) return null;
+      return GeoPoint(s.title, p.latitude, p.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Автомобильный маршрут: геометрия, длина, время.
+  static Future<RouteInfo?> drivingRoute(List<MapPoint> waypoints) async {
+    if (waypoints.length < 2) return null;
+    if (MapProviderConfig.isGoogle) {
+      try {
+        final r = await api!.post('/geo/route', {'points': waypoints.map((p) => {'lat': p.lat, 'lng': p.lng}).toList()});
+        if (r == null) return null;
+        return RouteInfo(
+          (r['points'] as List).map((p) => MapPoint((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble())).toList(),
+          (r['distanceM'] as num).round(),
+          (r['durationS'] as num).round(),
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final (_, future) = await y.YandexDriving.requestRoutes(
+        points: [
+          for (var i = 0; i < waypoints.length; i++)
+            y.RequestPoint(
+              point: y.Point(latitude: waypoints[i].lat, longitude: waypoints[i].lng),
+              requestPointType: i == 0 || i == waypoints.length - 1 ? y.RequestPointType.wayPoint : y.RequestPointType.viaPoint,
+            ),
+        ],
+        drivingOptions: const y.DrivingOptions(initialAzimuth: 0, routesCount: 1, avoidTolls: true),
+      );
+      final res = await future;
+      final route = res.routes?.firstOrNull;
+      if (route == null) return null;
+      return RouteInfo(
+        route.geometry.points.map((p) => MapPoint(p.latitude, p.longitude)).toList(),
+        route.metadata.weight.distance.value?.round() ?? 0,
+        route.metadata.weight.timeWithTraffic.value?.round() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> moveTo(TaxiMapController c, double lat, double lng, {double zoom = 16, bool animate = true}) =>
+      c.moveTo(lat, lng, zoom: zoom, animate: animate);
+
+  /// Показать на экране все точки (A, B, машину) с отступами.
+  static Future<void> fit(TaxiMapController c, List<MapPoint> pts) => c.fit(pts);
+}

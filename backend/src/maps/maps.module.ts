@@ -1,0 +1,286 @@
+// Карты: переключатель Яндекс ↔ Google и серверные геосервисы Google.
+//
+// Яндекс: приложения работают с MapKit напрямую, админ-панель — с JS API 2.1 (ключ из настроек или .env).
+// Google: карта в приложениях — Maps SDK (ключ Android/iOS вшивается при сборке), а маршруты, поиск адресов
+// и геокодер идут через этот сервер — серверный ключ Google не попадает в приложения, считается расход,
+// действует месячный предел запросов (googleMonthlyCap) и ограничение частоты на пользователя.
+import {
+  BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Injectable, Logger, Module, Param, Post, Put, Query,
+} from '@nestjs/common';
+import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateNested, ArrayMaxSize, ArrayMinSize } from 'class-validator';
+import { Type } from 'class-transformer';
+import { Auth, CurrentUser, JwtUser } from '../common/auth';
+import { RedisService, SettingsService } from '../common/infra';
+import { RealtimeService } from '../core/realtime';
+import { decryptCard as decrypt, encryptCard as encrypt } from '../finance/payout';
+
+// Цены Google Maps Platform (USD за 1000 запросов сверх бесплатного месячного лимита каждого SKU) — для оценки в панели.
+export const GOOGLE_SKUS: Record<string, { label: string; free: number; per1000: number }> = {
+  autocomplete: { label: 'Подсказки адресов (Autocomplete)', free: 10000, per1000: 2.83 },
+  placeDetails: { label: 'Координаты выбранного адреса (Place Details Essentials)', free: 10000, per1000: 5 },
+  geocoding: { label: 'Геокодер (адрес ↔ точка)', free: 10000, per1000: 5 },
+  routes: { label: 'Маршруты (Compute Routes Essentials)', free: 10000, per1000: 5 },
+  routesTraffic: { label: 'Маршруты с пробками (Compute Routes Pro)', free: 5000, per1000: 10 },
+  dynamicMaps: { label: 'Загрузки карты в админ-панели (Dynamic Maps)', free: 10000, per1000: 7 },
+};
+const BOX = { sw: [39.3, 63.6], ne: [40.4, 65.6] }; // Бухарская область — приоритет поиска
+const CENTER = { lat: 39.7747, lng: 64.4286 };
+
+class PointDto { @IsNumber() @Min(-90) @Max(90) lat: number; @IsNumber() @Min(-180) @Max(180) lng: number; }
+class RouteDto {
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
+}
+class MapsSettingsDto {
+  @IsOptional() @IsIn(['yandex', 'google']) provider?: 'yandex' | 'google';
+  @IsOptional() @IsString() @MaxLength(100) yandexJsKey?: string;
+  @IsOptional() @IsString() @MaxLength(100) googleJsKey?: string;
+  @IsOptional() @IsString() @MaxLength(100) googleServerKey?: string; // '' — удалить
+  @IsOptional() @IsBoolean() googleTraffic?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(10_000_000) googleMonthlyCap?: number;
+}
+
+/** Декодирование encoded polyline Google в точки. */
+export function decodePolyline(s: string) {
+  const pts: { lat: number; lng: number }[] = [];
+  let i = 0, lat = 0, lng = 0;
+  while (i < s.length) {
+    for (const which of [0, 1]) {
+      let shift = 0, result = 0, b: number;
+      do { b = s.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = result & 1 ? ~(result >> 1) : result >> 1;
+      if (which === 0) lat += d; else lng += d;
+    }
+    pts.push({ lat: lat / 1e5, lng: lng / 1e5 });
+  }
+  return pts;
+}
+
+@Injectable()
+export class GoogleGeoService {
+  private log = new Logger('GoogleGeo');
+  private keyCache: { v: string | null; at: number } = { v: null, at: 0 };
+  constructor(private settings: SettingsService, private redis: RedisService, private rt: RealtimeService) {}
+
+  private month = () => new Date().toISOString().slice(0, 7);
+
+  async serverKey(): Promise<string | null> {
+    if (Date.now() - this.keyCache.at < 30_000) return this.keyCache.v;
+    const enc = await this.settings.getSecret('googleServerKey');
+    let v: string | null = null;
+    try { v = enc ? decrypt(enc) : null; } catch { v = null; }
+    this.keyCache = { v: v ?? process.env.GOOGLE_MAPS_SERVER_KEY ?? null, at: Date.now() };
+    return this.keyCache.v;
+  }
+  async setServerKey(key: string) {
+    await this.settings.setSecret('googleServerKey', key ? encrypt(key.trim()) : null);
+    this.keyCache.at = 0;
+  }
+
+  async usage() {
+    const raw = await this.redis.hgetall(`geo:usage:${this.month()}`);
+    const rows = Object.entries(GOOGLE_SKUS).map(([sku, p]) => {
+      const count = Number(raw?.[sku] ?? 0);
+      const cost = Math.max(0, count - p.free) / 1000 * p.per1000;
+      return { sku, label: p.label, count, free: p.free, per1000: p.per1000, cost: Math.round(cost * 100) / 100 };
+    });
+    return { month: this.month(), rows, total: rows.reduce((a, r) => a + r.count, 0), cost: Math.round(rows.reduce((a, r) => a + r.cost, 0) * 100) / 100 };
+  }
+
+  async count(sku: keyof typeof GOOGLE_SKUS, n = 1) {
+    const k = `geo:usage:${this.month()}`;
+    await this.redis.hincrby(k, sku, n);
+    await this.redis.expire(k, 100 * 86400);
+  }
+
+  /** Перед платным запросом: месячный предел и частота на пользователя. */
+  private async guard(userId?: string) {
+    const s = await this.settings.get();
+    if (s.googleMonthlyCap > 0) {
+      const raw = await this.redis.hgetall(`geo:usage:${this.month()}`);
+      const total = Object.values(raw ?? {}).reduce((a, v) => a + Number(v), 0);
+      if (total >= s.googleMonthlyCap) {
+        if (await this.redis.set(`geo:capalert:${this.month()}`, '1', 'EX', 86400, 'NX'))
+          this.rt.toAdmins('maps:alert', { message: `Исчерпан месячный предел запросов Google Maps (${s.googleMonthlyCap}). Увеличьте его в разделе «Карты» или переключитесь на Яндекс.` });
+        throw new HttpException('Поиск адресов временно недоступен. Выберите точку на карте', HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
+    if (userId) {
+      const k = `geo:rate:${userId}:${Math.floor(Date.now() / 60_000)}`;
+      const n = await this.redis.incr(k);
+      if (n === 1) await this.redis.expire(k, 120);
+      if (n > 90) throw new HttpException('Слишком много запросов к карте, подождите минуту', HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  private async call(url: string, init: RequestInit & { fieldMask?: string } = {}) {
+    const key = await this.serverKey();
+    if (!key) throw new BadRequestException('Не указан серверный ключ Google Maps (раздел «Карты»)');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key };
+    if (init.fieldMask) headers['X-Goog-FieldMask'] = init.fieldMask;
+    // GOOGLE_API_BASE — подмена адресов Google для тестов (scripts/e2e-maps.ts)
+    if (process.env.GOOGLE_API_BASE) url = url.replace(/^https:\/\/[^/]+/, process.env.GOOGLE_API_BASE);
+    const res = await fetch(url.includes('maps.googleapis.com') || process.env.GOOGLE_API_BASE && url.includes('/maps/api/') ? `${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(key)}` : url,
+      { ...init, headers: { ...headers, ...(init.headers as any) } });
+    const json: any = await res.json().catch(() => ({}));
+    const err = json?.error?.message ?? (json?.status && !['OK', 'ZERO_RESULTS'].includes(json.status) ? `${json.status}: ${json.error_message ?? ''}` : null);
+    if (!res.ok || err) {
+      this.log.warn(`Google ${res.status}: ${err}`);
+      throw new HttpException(`Google Maps: ${err ?? res.status}`, HttpStatus.BAD_GATEWAY);
+    }
+    return json;
+  }
+
+  /** Подсказки адресов (Places API New, Autocomplete). sessionToken объединяет подсказки и выбор адреса в одну сессию. */
+  async suggest(q: string, near: { lat?: number; lng?: number }, session: string | undefined, userId?: string) {
+    if (q.trim().length < 2) return [];
+    await this.guard(userId);
+    const center = near.lat && near.lng ? { latitude: near.lat, longitude: near.lng } : { latitude: CENTER.lat, longitude: CENTER.lng };
+    const r = await this.call('https://places.googleapis.com/v1/places:autocomplete', {
+      method: 'POST',
+      body: JSON.stringify({ input: q, languageCode: 'ru', includedRegionCodes: ['uz'], sessionToken: session,
+        locationBias: { circle: { center, radius: 50000 } } }),
+    });
+    await this.count('autocomplete');
+    return (r.suggestions ?? []).filter((x: any) => x.placePrediction).slice(0, 8).map((x: any) => ({
+      placeId: x.placePrediction.placeId,
+      title: x.placePrediction.structuredFormat?.mainText?.text ?? x.placePrediction.text?.text,
+      subtitle: x.placePrediction.structuredFormat?.secondaryText?.text ?? null,
+    }));
+  }
+
+  /** Координаты выбранной подсказки (только поля уровня Essentials — дешевле). */
+  async place(placeId: string, session: string | undefined, userId?: string) {
+    if (!/^[\w-]{10,300}$/.test(placeId)) throw new BadRequestException('Неверный placeId');
+    await this.guard(userId);
+    const r = await this.call(`https://places.googleapis.com/v1/places/${placeId}?languageCode=ru${session ? `&sessionToken=${encodeURIComponent(session)}` : ''}`,
+      { method: 'GET', fieldMask: 'location,shortFormattedAddress,formattedAddress' });
+    await this.count('placeDetails');
+    return { address: r.shortFormattedAddress ?? r.formattedAddress, lat: r.location.latitude, lng: r.location.longitude };
+  }
+
+  /** Адрес → точка (одна строка, для диспетчера и проверки ключа). */
+  async geocode(q: string, userId?: string) {
+    await this.guard(userId);
+    const r = await this.call(`https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&language=ru&region=uz`
+      + `&bounds=${BOX.sw[0]},${BOX.sw[1]}|${BOX.ne[0]},${BOX.ne[1]}`);
+    await this.count('geocoding');
+    const g = r.results?.[0];
+    if (!g) return null;
+    return { address: String(g.formatted_address).replace(/, Узбекистан$/, ''), lat: g.geometry.location.lat, lng: g.geometry.location.lng };
+  }
+
+  /** Точка → адрес (центр карты при выборе точки подачи). */
+  async reverse(lat: number, lng: number, userId?: string) {
+    await this.guard(userId);
+    const r = await this.call(`https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&language=ru&result_type=street_address|premise|route`);
+    await this.count('geocoding');
+    const g = r.results?.[0];
+    if (!g) return { address: null };
+    // «улица Бахоуддина Накшбанда, 25» вместо полного адреса с областью и страной
+    const c = (t: string) => g.address_components?.find((a: any) => a.types.includes(t))?.long_name;
+    const short = [c('route'), c('street_number')].filter(Boolean).join(', ');
+    return { address: short || String(g.formatted_address).split(',').slice(0, 2).join(',') };
+  }
+
+  /** Автомобильный маршрут (Routes API). С пробками — SKU Pro, включается настройкой googleTraffic. */
+  async route(points: { lat: number; lng: number }[], userId?: string) {
+    await this.guard(userId);
+    const s = await this.settings.get();
+    const wp = (p: { lat: number; lng: number }) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
+    const r = await this.call('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST', fieldMask: 'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline',
+      body: JSON.stringify({
+        origin: wp(points[0]), destination: wp(points[points.length - 1]),
+        intermediates: points.slice(1, -1).map(wp), travelMode: 'DRIVE', languageCode: 'ru',
+        routingPreference: s.googleTraffic ? 'TRAFFIC_AWARE' : 'TRAFFIC_UNAWARE',
+      }),
+    });
+    await this.count(s.googleTraffic ? 'routesTraffic' : 'routes');
+    const rt = r.routes?.[0];
+    if (!rt) return null;
+    return { distanceM: rt.distanceMeters ?? 0, durationS: parseInt(String(rt.duration ?? '0'), 10), points: decodePolyline(rt.polyline.encodedPolyline) };
+  }
+}
+
+@Controller()
+export class MapsController {
+  constructor(private g: GoogleGeoService, private settings: SettingsService) {}
+
+  /** Публичная конфигурация карты для админ-панели и приложений (браузерные ключи публичны по своей природе). */
+  @Get('maps/config')
+  async config(@Query('load') load?: string) {
+    const s = await this.settings.get();
+    if (load && s.mapProvider === 'google') await this.g.count('dynamicMaps');
+    return {
+      provider: s.mapProvider, center: CENTER, box: BOX,
+      yandexJsKey: s.yandexJsKey || process.env.YANDEX_JS_KEY || '',
+      googleJsKey: s.googleJsKey || '',
+    };
+  }
+
+  @Get('geo/suggest') @Auth()
+  suggest(@CurrentUser() u: JwtUser, @Query('q') q = '', @Query('lat') lat?: string, @Query('lng') lng?: string, @Query('session') session?: string) {
+    return this.g.suggest(q.slice(0, 120), { lat: Number(lat) || undefined, lng: Number(lng) || undefined }, session?.slice(0, 64), u.sub);
+  }
+
+  @Get('geo/place/:id') @Auth()
+  place(@CurrentUser() u: JwtUser, @Param('id') id: string, @Query('session') session?: string) { return this.g.place(id, session?.slice(0, 64), u.sub); }
+
+  @Get('geo/geocode') @Auth()
+  geocode(@CurrentUser() u: JwtUser, @Query('q') q = '') {
+    if (q.trim().length < 3) throw new BadRequestException('Введите адрес');
+    return this.g.geocode(q.slice(0, 200), u.sub);
+  }
+
+  @Get('geo/reverse') @Auth()
+  reverse(@CurrentUser() u: JwtUser, @Query('lat') lat: string, @Query('lng') lng: string) {
+    const la = Number(lat), lo = Number(lng);
+    if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) throw new BadRequestException('Неверные координаты');
+    return this.g.reverse(la, lo, u.sub);
+  }
+
+  @Post('geo/route') @Auth()
+  route(@CurrentUser() u: JwtUser, @Body() dto: RouteDto) { return this.g.route(dto.points, u.sub); }
+
+  // ---------- панель
+  @Get('admin/maps') @Auth('ADMIN')
+  async admin() {
+    const s = await this.settings.get();
+    const key = await this.g.serverKey();
+    return {
+      provider: s.mapProvider, yandexJsKey: s.yandexJsKey, yandexEnvKey: !!process.env.YANDEX_JS_KEY, googleJsKey: s.googleJsKey,
+      googleServerKey: key ? `${key.slice(0, 6)}…${key.slice(-4)}` : null, googleTraffic: s.googleTraffic, googleMonthlyCap: s.googleMonthlyCap,
+      usage: await this.g.usage(),
+    };
+  }
+
+  @Put('admin/maps') @Auth('ADMIN')
+  async save(@Body() dto: MapsSettingsDto) {
+    if (dto.googleServerKey !== undefined) await this.g.setServerKey(dto.googleServerKey);
+    if (dto.provider === 'google' && !(await this.g.serverKey()))
+      throw new BadRequestException('Сначала укажите серверный ключ Google и нажмите «Проверить ключи»');
+    const patch: any = {};
+    for (const k of ['yandexJsKey', 'googleJsKey', 'googleTraffic', 'googleMonthlyCap'] as const) if (dto[k] !== undefined) patch[k] = dto[k];
+    if (dto.provider) patch.mapProvider = dto.provider;
+    await this.settings.update(patch);
+    return this.admin();
+  }
+
+  /** Проверка серверного ключа: геокодер + маршрут по Бухаре. Расходует 2 запроса. */
+  @Post('admin/maps/test') @Auth('ADMIN')
+  async test() {
+    const out: { step: string; ok: boolean; detail: string }[] = [];
+    try {
+      const g = await this.g.geocode('Бухара, Ляби-хауз');
+      out.push({ step: 'Geocoding API', ok: !!g, detail: g ? `${g.address} (${g.lat.toFixed(4)}, ${g.lng.toFixed(4)})` : 'адрес не найден' });
+    } catch (e: any) { out.push({ step: 'Geocoding API', ok: false, detail: e.message }); }
+    try {
+      const r = await this.g.route([{ lat: 39.7747, lng: 64.4286 }, { lat: 39.7105, lng: 64.5524 }]);
+      out.push({ step: 'Routes API', ok: !!r, detail: r ? `Ляби-хауз → вокзал: ${(r.distanceM / 1000).toFixed(1)} км, ${Math.round(r.durationS / 60)} мин` : 'маршрут не найден' });
+    } catch (e: any) { out.push({ step: 'Routes API', ok: false, detail: e.message }); }
+    return { ok: out.every((x) => x.ok), checks: out };
+  }
+}
+
+@Module({ controllers: [MapsController], providers: [GoogleGeoService], exports: [GoogleGeoService] })
+export class MapsModule {}

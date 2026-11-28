@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ключ Google Maps SDK for Android (Google Cloud → Credentials; ограничение: имя пакета + SHA-1 подписи).
+     Нужен только при картах Google; замените значение и соберите с флагом dart-define GOOGLE_MAPS=1. -->
+<resources>
+    <string name="google_maps_key" translatable="false">YOUR_GOOGLE_MAPS_ANDROID_KEY</string>
+</resources>

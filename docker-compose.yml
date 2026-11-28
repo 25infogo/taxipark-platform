@@ -1,0 +1,54 @@
+# Запуск всей системы: PostgreSQL + Redis + API + админ-панель
+#   docker compose up -d --build
+#   docker compose exec api node dist/seed.js            ← один раз: тарифы, администратор, промокод
+#   docker compose exec -d api node dist/demo/demo-data.js ← по желанию: демо-водители и поездки
+# Админ-панель: http://localhost:8080   API: http://localhost:3000/api   Скачивание: http://localhost:3000/download
+# На Windows всё это делает start-windows.bat
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: taxi
+      POSTGRES_PASSWORD: taxi
+      POSTGRES_DB: taxipark
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["5432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U taxi -d taxipark"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+  api:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgresql://taxi:taxi@postgres:5432/taxipark
+      REDIS_URL: redis://redis:6379
+      UPLOAD_DIR: /data/uploads
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    volumes: [uploads:/data/uploads]   # фото документов и APK
+    ports: ["3000:3000"]
+    restart: unless-stopped
+    healthcheck:
+      # 127.0.0.1, а не localhost: в контейнере localhost указывает и на IPv6 (::1),
+      # а сервер слушает IPv4 — проверка с localhost ложно считала API «нездоровым»
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s   # миграции и запуск при первом старте
+      retries: 30
+  admin:
+    build:
+      context: ./admin
+      args:
+        VITE_YANDEX_JS_KEY: ${VITE_YANDEX_JS_KEY:-}
+    depends_on:
+      api: { condition: service_started }   # панель — статика nginx, готовность API ждёт start-windows.bat
+    ports: ["8080:80"]
+    restart: unless-stopped
+volumes:
+  pgdata:
+  redisdata:
+  uploads:

@@ -1,0 +1,238 @@
+// Авторизация по SMS-коду или через Telegram-бота (клиенты и водители) и по паролю (админ/диспетчер).
+// Роль в JWT = контекст приложения: CLIENT для клиентского, DRIVER для водительского.
+// Один и тот же номер может быть и клиентом, и водителем.
+import {
+  BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Injectable, Module, Patch,
+  Post, UnauthorizedException, Delete, Param, Headers,
+} from '@nestjs/common';
+import { JwtModule, JwtService } from '@nestjs/jwt';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { createHash, randomBytes, randomInt } from 'crypto';
+import * as bcrypt from 'bcryptjs';
+import { and, desc, eq, gt, ne } from 'drizzle-orm';
+import { DB, InjectDb, RedisService } from '../common/infra';
+import { Auth, CurrentUser, JwtAuthGuard, JwtUser } from '../common/auth';
+import { SmsService } from '../notifications/notifications';
+import { TelegramService } from '../finance/telegram.service';
+import { consumeLogin, createLogin, getLogin, hashSecret, LOGIN_TTL } from './telegram-login';
+import { cars, drivers, otpCodes, refreshTokens, savedAddresses, users } from '../db/schema';
+
+const PHONE_RE = /^\+998\d{9}$/;
+const sha = (s: string) => createHash('sha256').update(s + (process.env.JWT_SECRET ?? '')).digest('hex');
+
+class OtpRequestDto {
+  @Matches(PHONE_RE, { message: 'Телефон в формате +998XXXXXXXXX' }) phone: string;
+}
+class OtpVerifyDto {
+  @Matches(PHONE_RE) phone: string;
+  @Length(4, 4) code: string;
+  @IsIn(['CLIENT', 'DRIVER']) app: 'CLIENT' | 'DRIVER';
+  @IsOptional() @IsString() referralCode?: string;
+}
+class TgStartDto { @IsIn(['CLIENT', 'DRIVER']) app: 'CLIENT' | 'DRIVER'; }
+class TgCheckDto {
+  @IsString() @Length(24, 24) loginId: string;
+  @IsString() @MaxLength(64) secret: string;
+  @IsOptional() @IsString() referralCode?: string;
+}
+class PasswordLoginDto {
+  @Matches(PHONE_RE) phone: string;
+  @IsNotEmpty() password: string;
+}
+class RefreshDto { @IsNotEmpty() refreshToken: string; }
+class UpdateMeDto {
+  @IsOptional() @IsString() @MaxLength(60) name?: string;
+  @IsOptional() @IsIn(['ru', 'uz', 'en']) language?: string;
+  @IsOptional() @IsString() fcmToken?: string;
+}
+class AddressDto {
+  @IsString() @MaxLength(40) title: string;
+  @IsString() address: string;
+  @IsNumber() lat: number;
+  @IsNumber() lng: number;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    @InjectDb() private db: DB, private jwt: JwtService, private redis: RedisService, private sms: SmsService, private tg: TelegramService,
+  ) {}
+
+  async requestOtp(phone: string) {
+    // анти-спам: 1 SMS в 60 секунд и не более 5 в час на номер
+    if (await this.redis.get(`otp:cooldown:${phone}`)) {
+      throw new HttpException('Повторная отправка возможна через минуту', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const hourKey = `otp:hour:${phone}`;
+    const count = await this.redis.incr(hourKey);
+    if (count === 1) await this.redis.expire(hourKey, 3600);
+    if (count > 5) throw new HttpException('Слишком много запросов, попробуйте позже', HttpStatus.TOO_MANY_REQUESTS);
+    await this.redis.set(`otp:cooldown:${phone}`, '1', 'EX', 60);
+
+    const code = String(randomInt(1000, 10000));
+    await this.db.insert(otpCodes).values({
+      phone, codeHash: sha(code), expiresAt: new Date(Date.now() + 5 * 60_000),
+    });
+    await this.sms.send(phone, await this.sms.otpText(code), { kind: 'OTP', ttlSec: 300 });
+    const dev = (await this.sms.provider()) === 'console';
+    return { sent: true, ttlSec: 300, ...(dev ? { devCode: code } : {}) };
+  }
+
+  async verifyOtp(dto: OtpVerifyDto) {
+    const [otp] = await this.db.select().from(otpCodes)
+      .where(and(eq(otpCodes.phone, dto.phone), gt(otpCodes.expiresAt, new Date())))
+      .orderBy(desc(otpCodes.createdAt)).limit(1);
+    if (!otp) throw new BadRequestException('Код истёк, запросите новый');
+    if (otp.attempts >= 5) throw new BadRequestException('Превышено число попыток');
+    if (otp.codeHash !== sha(dto.code)) {
+      await this.db.update(otpCodes).set({ attempts: otp.attempts + 1 }).where(eq(otpCodes.id, otp.id));
+      throw new BadRequestException('Неверный код');
+    }
+    await this.db.delete(otpCodes).where(eq(otpCodes.phone, dto.phone));
+
+    return this.loginByPhone(dto.phone, dto.app, dto.referralCode);
+  }
+
+  async passwordLogin(dto: PasswordLoginDto) {
+    const [user] = await this.db.select().from(users).where(eq(users.phone, dto.phone));
+    if (!user?.passwordHash || !['ADMIN', 'DISPATCHER'].includes(user.role) || user.blocked) {
+      throw new UnauthorizedException('Неверный логин или пароль');
+    }
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) throw new UnauthorizedException('Неверный логин или пароль');
+    return this.issueTokens(user.id, user.role as 'ADMIN' | 'DISPATCHER');
+  }
+
+  /** Найти или создать пользователя по подтверждённому номеру и выдать токены (SMS-код или Telegram). */
+  async loginByPhone(phone: string, app: 'CLIENT' | 'DRIVER', referralCode?: string, telegramId?: string) {
+    const dto = { phone, referralCode };
+    // этот Telegram-аккаунт теперь принадлежит данному номеру (у прежнего владельца отвязываем)
+    if (telegramId) await this.db.update(users).set({ telegramId: null }).where(and(eq(users.telegramId, telegramId), ne(users.phone, phone)));
+    let [user] = await this.db.select().from(users).where(eq(users.phone, dto.phone));
+    let isNew = false;
+    if (!user) {
+      let referredById: string | undefined;
+      if (dto.referralCode) {
+        const [ref] = await this.db.select().from(users).where(eq(users.referralCode, dto.referralCode.toUpperCase()));
+        referredById = ref?.id;
+      }
+      [user] = await this.db.insert(users).values({ phone: dto.phone, referredById, telegramId }).returning();
+      isNew = true;
+    }
+    if (user.blocked) throw new UnauthorizedException('Аккаунт заблокирован');
+    if (telegramId && user.telegramId !== telegramId) await this.db.update(users).set({ telegramId }).where(eq(users.id, user.id));
+    return { ...(await this.issueTokens(user.id, app)), isNew };
+  }
+
+  async telegramStart(app: 'CLIENT' | 'DRIVER') {
+    const bot = await this.tg.status().catch(() => null);
+    if (!bot?.connected || !bot.username) throw new BadRequestException('Вход через Telegram пока не настроен. Войдите по SMS-коду');
+    const { loginId, secret } = await createLogin(this.redis, app);
+    return { loginId, secret, bot: bot.username, url: `https://t.me/${bot.username}?start=login_${loginId}`, expiresInSec: LOGIN_TTL };
+  }
+
+  async telegramCheck(dto: { loginId: string; secret: string; referralCode?: string }) {
+    const l = await getLogin(this.redis, dto.loginId);
+    if (!l) throw new HttpException('Время на вход истекло. Нажмите «Войти через Telegram» ещё раз', HttpStatus.GONE);
+    if (l.secretHash !== hashSecret(dto.secret)) throw new UnauthorizedException('Неверный запрос входа');
+    if (l.status !== 'CONFIRMED' || !l.phone) return { status: 'WAIT' };
+    await consumeLogin(this.redis, dto.loginId); // одноразово
+    const res = await this.loginByPhone(l.phone, l.app, dto.referralCode, l.telegramId);
+    if (l.app === 'DRIVER' && l.chat) {
+      // водитель сразу привязан к боту: баланс и вывод денег без отдельной привязки
+      const [d] = await this.db.select({ id: drivers.id }).from(drivers).innerJoin(users, eq(users.id, drivers.userId))
+        .where(eq(users.phone, l.phone));
+      if (d) {
+        await this.db.update(drivers).set({ telegramChatId: null }).where(eq(drivers.telegramChatId, l.chat));
+        await this.db.update(drivers).set({ telegramChatId: l.chat }).where(eq(drivers.id, d.id));
+      }
+    }
+    return { status: 'CONFIRMED', ...res };
+  }
+
+  async issueTokens(userId: string, role: JwtUser['role']) {
+    const [driver] = role === 'DRIVER'
+      ? await this.db.select({ id: drivers.id }).from(drivers).where(eq(drivers.userId, userId))
+      : [];
+    const payload: JwtUser = { sub: userId, role, ...(driver ? { driverId: driver.id } : {}) };
+    const accessToken = this.jwt.sign(payload, { expiresIn: role === 'ADMIN' || role === 'DISPATCHER' ? '12h' : '1d' });
+    const refreshToken = randomBytes(32).toString('hex');
+    await this.db.insert(refreshTokens).values({
+      userId, tokenHash: sha(refreshToken + role), expiresAt: new Date(Date.now() + 60 * 86400_000),
+    });
+    // роль закодирована в refresh-токене, чтобы при обновлении сохранить контекст приложения
+    return { accessToken, refreshToken: `${role}.${refreshToken}`, role };
+  }
+
+  async refresh(token: string) {
+    const [role, raw] = token.split('.');
+    if (!raw) throw new UnauthorizedException();
+    const [rt] = await this.db.select().from(refreshTokens).where(eq(refreshTokens.tokenHash, sha(raw + role)));
+    if (!rt || rt.revoked || rt.expiresAt < new Date()) throw new UnauthorizedException('Сессия истекла');
+    await this.db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.id, rt.id)); // ротация
+    return this.issueTokens(rt.userId, role as JwtUser['role']);
+  }
+
+  async me(u: JwtUser) {
+    const [user] = await this.db.select().from(users).where(eq(users.id, u.sub));
+    const { passwordHash, ...safe } = user;
+    let driver = null;
+    if (u.role === 'DRIVER') {
+      const [d] = await this.db.select().from(drivers).where(eq(drivers.userId, u.sub));
+      if (d) {
+        const [car] = await this.db.select().from(cars).where(eq(cars.driverId, d.id));
+        driver = { ...d, car: car ?? null };
+      }
+    }
+    return { ...safe, appRole: u.role, driver };
+  }
+}
+
+@Controller('auth')
+class AuthController {
+  constructor(private auth: AuthService) {}
+  @Post('otp/request') request(@Body() dto: OtpRequestDto) { return this.auth.requestOtp(dto.phone); }
+  @Post('otp/verify') verify(@Body() dto: OtpVerifyDto) { return this.auth.verifyOtp(dto); }
+  @Post('telegram/start') tgStart(@Body() dto: TgStartDto) { return this.auth.telegramStart(dto.app); }
+  @Post('telegram/check') tgCheck(@Body() dto: TgCheckDto) { return this.auth.telegramCheck(dto); }
+  @Post('login') login(@Body() dto: PasswordLoginDto) { return this.auth.passwordLogin(dto); }
+  @Post('refresh') refresh(@Body() dto: RefreshDto) { return this.auth.refresh(dto.refreshToken); }
+}
+
+@Controller('me')
+@Auth()
+class MeController {
+  constructor(private auth: AuthService, @InjectDb() private db: DB) {}
+
+  @Get() async me(@CurrentUser() u: JwtUser, @Headers('x-app-version') ver?: string, @Headers('x-app-build') build?: string,
+    @Headers('x-app-platform') platform?: string) {
+    if (build && Number.isInteger(Number(build))) {
+      await this.db.update(users).set({ appVersion: ver ?? null, appBuild: Number(build), appPlatform: platform ?? null }).where(eq(users.id, u.sub));
+    }
+    return this.auth.me(u);
+  }
+
+  @Patch() async update(@CurrentUser() u: JwtUser, @Body() dto: UpdateMeDto) {
+    await this.db.update(users).set(dto).where(eq(users.id, u.sub));
+    return this.auth.me(u);
+  }
+
+  @Get('addresses') addresses(@CurrentUser() u: JwtUser) {
+    return this.db.select().from(savedAddresses).where(eq(savedAddresses.userId, u.sub));
+  }
+  @Post('addresses') async addAddress(@CurrentUser() u: JwtUser, @Body() dto: AddressDto) {
+    const [row] = await this.db.insert(savedAddresses).values({ ...dto, userId: u.sub }).returning();
+    return row;
+  }
+  @Delete('addresses/:id') async delAddress(@CurrentUser() u: JwtUser, @Param('id') id: string) {
+    await this.db.delete(savedAddresses).where(and(eq(savedAddresses.id, id), eq(savedAddresses.userId, u.sub)));
+    return { ok: true };
+  }
+}
+
+@Module({
+  imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-secret' })],
+  controllers: [AuthController, MeController],
+  providers: [AuthService, JwtAuthGuard],
+  exports: [AuthService],
+})
+export class AuthModule {}

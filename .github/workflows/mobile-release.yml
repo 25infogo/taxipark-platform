@@ -1,0 +1,98 @@
+# Сборка APK водителя, «Маршрута» (межгород и линии) и клиента и автоматическая публикация на сервер TaxiPark.
+# После публикации: приложения у всех водителей сразу показывают «Обновить»,
+# водительский APK уходит в Telegram-группу (если включено в настройках).
+#
+# Секреты репозитория (Settings → Secrets → Actions):
+#   API_URL           https://api.ваш-домен.uz
+#   RELEASE_TOKEN     тот же, что RELEASE_TOKEN в backend/.env
+#   PAYME_MERCHANT_ID id кассы Payme (для привязки карт в приложении клиента)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS — подпись релиза
+#   YANDEX_MAPKIT_KEY ключ Yandex MapKit Mobile SDK (карта в приложениях)
+#   GOOGLE_MAPS_ANDROID_KEY (необязательно) ключ Google Maps SDK
+#
+# Сервер на своём ПК (не доступен из интернета): RELEASE_TOKEN не задавайте, API_URL = http://IP-компьютера:3000.
+# Готовые APK — Actions → запуск → Artifacts; загрузите их в панели «Приложения» вручную.
+#
+# Запуск: вкладка Actions → «Mobile release» → Run workflow (указать версию и обязательность).
+name: Mobile release
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Версия (1.2.0)', required: true }
+      force: { description: 'Обязательное обновление (исправление безопасности)', type: boolean, default: false }
+      changelog: { description: 'Что нового', required: false }
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
+    strategy:
+      matrix:
+        include:
+          - { app: driver, dir: driver_app }
+          - { app: client, dir: client_app }
+          - { app: route,  dir: route_driver_app } # «TaxiPark Маршрут»: межгород и линии
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Подпись релиза
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > /tmp/release.jks
+      - name: Сборка APK
+        working-directory: mobile/${{ matrix.dir }}
+        env:
+          BUILD: ${{ github.run_number }}
+        run: |
+          flutter create --org uz.taxipark --platforms android,ios . >/dev/null
+          flutter pub get
+          # ключ Google Maps SDK (секрет GOOGLE_MAPS_ANDROID_KEY): если задан — приложение умеет переключаться на Google
+          # ключ Yandex MapKit (секрет YANDEX_MAPKIT_KEY): без него карта в приложении будет пустой
+          if [ -n "${{ secrets.YANDEX_MAPKIT_KEY }}" ]; then
+            find android ios -name 'MainApplication.kt' -o -name 'AppDelegate.swift' | xargs -r sed -i "s/YOUR_YANDEX_MAPKIT_API_KEY/${{ secrets.YANDEX_MAPKIT_KEY }}/"
+          fi
+          GMAPS=0
+          if [ -n "${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}" ]; then
+            sed -i "s/YOUR_GOOGLE_MAPS_ANDROID_KEY/${{ secrets.GOOGLE_MAPS_ANDROID_KEY }}/" android/app/src/main/res/values/google_maps.xml
+            GMAPS=1
+          fi
+          flutter build apk --release --build-name=${{ inputs.version }} --build-number=$BUILD \
+            --dart-define=API_URL=${{ secrets.API_URL }} \
+            --dart-define=PAYME_MERCHANT_ID=${{ secrets.PAYME_MERCHANT_ID }} \
+            --dart-define=GOOGLE_MAPS=$GMAPS
+      # APK всегда доступен для скачивания: Actions → запуск → Artifacts (нужно, если сервер на своём ПК и недоступен из интернета)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taxipark-${{ matrix.app }}-apk
+          path: mobile/${{ matrix.dir }}/build/app/outputs/flutter-apk/app-release.apk
+      - name: Публикация на сервер
+        if: env.HAS_RELEASE_TOKEN == 'true'
+        continue-on-error: true   # сервер может быть недоступен из интернета — APK всё равно есть в Artifacts
+        working-directory: mobile/${{ matrix.dir }}
+        run: |
+          MIN=0; if [ "${{ inputs.force }}" = "true" ]; then MIN=${{ github.run_number }}; fi
+          curl -fsS -X POST "${{ secrets.API_URL }}/api/apps/releases/ci" \
+            -H "X-Release-Token: ${{ secrets.RELEASE_TOKEN }}" \
+            -F app=${{ matrix.app }} -F platform=android -F version=${{ inputs.version }} \
+            -F build=${{ github.run_number }} -F minBuild=$MIN \
+            -F "changelog=${{ inputs.changelog }}" \
+            -F file=@build/app/outputs/flutter-apk/app-release.apk
+
+  # APK SMS-шлюза (нативное Android-приложение). Ставится вручную на 1–3 телефона с SIM:
+  # скачайте из вкладки Actions → этот запуск → Artifacts → sms-gateway-apk.
+  sms-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Сборка APK шлюза
+        working-directory: mobile/sms_gateway_app
+        run: gradle assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sms-gateway-apk
+          path: mobile/sms_gateway_app/app/build/outputs/apk/release/app-release.apk

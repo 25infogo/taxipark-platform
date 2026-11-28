@@ -1,0 +1,218 @@
+// REST API заказов: клиент (/orders) и водитель (/driver).
+import { Body, Controller, Get, Injectable, Module, Param, Post, Query } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import {
+  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min,
+  ValidateNested, Matches,
+} from 'class-validator';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { and, desc, eq } from 'drizzle-orm';
+import { Auth, CurrentUser, JwtUser } from '../common/auth';
+import { DB, InjectDb } from '../common/infra';
+import { PointDto } from '../billing/billing.module';
+import { PresenceService } from '../core/presence.service';
+import { DispatchService } from '../core/dispatch.service';
+import { AuthService, AuthModule } from '../auth/auth.module';
+import { cars, drivers, driverTransactions, orderOffers, orders, users } from '../db/schema';
+import { OrdersService } from './orders.service';
+import { ForbiddenException, ConflictException } from '@nestjs/common';
+
+class CreateOrderDto {
+  @ValidateNested() @Type(() => PointDto) from: PointDto;
+  @IsOptional() @ValidateNested() @Type(() => PointDto) to?: PointDto;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PointDto) stops?: PointDto[];
+  @IsOptional() @IsNumber() distanceM?: number;
+  @IsOptional() @IsNumber() durationS?: number;
+  @IsString() tariffId: string;
+  @IsIn(['CASH', 'CLICK', 'PAYME', 'CARD']) paymentMethod: 'CASH' | 'CLICK' | 'PAYME' | 'CARD';
+  @IsOptional() @IsString() promoCode?: string;
+  @IsOptional() @IsBoolean() useBonus?: boolean;
+  @IsOptional() @IsString() @MaxLength(300) comment?: string;
+  @IsOptional() @IsString() @MaxLength(20) entrance?: string;
+  @IsOptional() @IsISO8601() scheduledAt?: string;
+  /** Заказ для другого человека */
+  @IsOptional() @IsString() @MaxLength(60) passengerName?: string;
+  @IsOptional() @Matches(/^\+998\d{9}$/, { message: 'Телефон пассажира в формате +998XXXXXXXXX' }) passengerPhone?: string;
+}
+class HomeDto {
+  @IsBoolean() on: boolean;
+  @IsNumber() lat: number; @IsNumber() lng: number;
+  @IsString() address: string;
+}
+class FiltersDto {
+  @IsOptional() @IsInt() @Min(500) @Max(30000) maxPickupM?: number;
+  @IsOptional() @IsInt() @Min(0) minPrice?: number;
+  @IsOptional() @IsArray() @IsIn(['CASH', 'CARD'], { each: true }) payments?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) classes?: string[];
+  @IsOptional() @ValidateNested() @Type(() => HomeDto) home?: HomeDto;
+  @IsOptional() @IsBoolean() chainEnabled?: boolean;
+}
+class CancelDto { @IsOptional() @IsString() @MaxLength(200) reason?: string; }
+class RateDto {
+  @IsInt() @Min(1) @Max(5) rating: number;
+  @IsOptional() @IsString() @MaxLength(500) review?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(200000) tips?: number;
+}
+class MessageDto { @IsString() @MaxLength(1000) text: string; }
+class LocationDto {
+  @IsNumber() lat: number; @IsNumber() lng: number;
+  @IsOptional() @IsNumber() heading?: number; @IsOptional() @IsNumber() speed?: number;
+  @IsOptional() @IsNumber() accuracy?: number;
+}
+class CarDto {
+  @IsString() brand: string; @IsString() model: string; @IsString() color: string;
+  @Matches(/^[0-9A-Z ]{6,12}$/i, { message: 'Госномер, например 01 A 123 BC' }) plate: string;
+  @IsInt() @Min(1995) @Max(2030) year: number;
+  @IsOptional() @IsInt() @Min(1) @Max(20) seats?: number;
+}
+class DriverRegisterDto {
+  @IsString() @MaxLength(60) name: string;
+  @IsString() @MaxLength(30) licenseNumber: string;
+  @ValidateNested() @Type(() => CarDto) car: CarDto;
+  /** приложение «Маршрут» отправляет желаемые услуги (INTERCITY / LINE); оператор подтверждает */
+  @IsOptional() @IsArray() @IsIn(['TAXI', 'INTERCITY', 'LINE'], { each: true }) services?: string[];
+}
+class PageQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}
+
+@Controller('orders')
+@Auth()
+class ClientOrdersController {
+  constructor(private orders: OrdersService) {}
+
+  @Post() @Auth('CLIENT') create(@CurrentUser() u: JwtUser, @Body() dto: CreateOrderDto) { return this.orders.create(u.sub, dto); }
+  @Get('active') @Auth('CLIENT') active(@CurrentUser() u: JwtUser) { return this.orders.active(u.sub); }
+  @Get() @Auth('CLIENT') list(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
+    return this.orders.history({ clientId: u.sub }, q.limit, q.offset);
+  }
+  @Get(':id') get(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.getForUser(id, u); }
+  @Post(':id/cancel') @Auth('CLIENT') cancel(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: CancelDto) {
+    return this.orders.cancelByClient(u.sub, id, dto.reason);
+  }
+  @Post(':id/rate') @Auth('CLIENT') rate(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: RateDto) {
+    return this.orders.rateByClient(u.sub, id, dto.rating, dto.review, dto.tips);
+  }
+  @Get(':id/messages') messages(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.messages(id, u); }
+  @Post(':id/messages') send(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: MessageDto) {
+    return this.orders.sendMessage(id, u, dto.text);
+  }
+}
+
+@Controller('driver')
+@Auth('DRIVER')
+class DriverController {
+  constructor(
+    private orders: OrdersService, private presence: PresenceService, private dispatch: DispatchService,
+    private auth: AuthService, @InjectDb() private db: DB,
+  ) {}
+
+  private id(u: JwtUser) {
+    if (!u.driverId) throw new ForbiddenException('Сначала заполните анкету водителя');
+    return u.driverId;
+  }
+
+  /** Анкета водителя. Возвращает новые токены — в них уже будет driverId. */
+  @Post('register')
+  async register(@CurrentUser() u: JwtUser, @Body() dto: DriverRegisterDto) {
+    const [exists] = await this.db.select().from(drivers).where(eq(drivers.userId, u.sub));
+    if (exists) throw new ConflictException('Анкета уже подана');
+    const plate = dto.car.plate.toUpperCase().replace(/\s+/g, ' ').trim();
+    await this.db.transaction(async (tx) => {
+      const [me] = await tx.update(users).set({ name: dto.name, role: 'DRIVER' }).where(eq(users.id, u.sub)).returning({ tg: users.telegramId });
+      // вошёл через Telegram — сразу привязываем бота (личный чат = id аккаунта): баланс и вывод денег
+      if (me?.tg) await tx.update(drivers).set({ telegramChatId: null }).where(eq(drivers.telegramChatId, me.tg));
+      const [d] = await tx.insert(drivers).values({ userId: u.sub, licenseNumber: dto.licenseNumber, telegramChatId: me?.tg ?? null,
+        services: dto.services?.length ? dto.services : ['TAXI'] }).returning();
+      await tx.insert(cars).values({ ...dto.car, plate, driverId: d.id, classes: [] });
+    });
+    return this.auth.issueTokens(u.sub, 'DRIVER');
+  }
+
+  @Get('profile') profile(@CurrentUser() u: JwtUser) { return this.auth.me(u); }
+  @Post('online') online(@CurrentUser() u: JwtUser) { return this.presence.goOnline(this.id(u)); }
+  @Post('offline') offline(@CurrentUser() u: JwtUser) { return this.presence.goOffline(this.id(u)); }
+  /** REST-фолбэк для фоновой геолокации, когда сокет недоступен (iOS в фоне). */
+  @Post('location') async location(@CurrentUser() u: JwtUser, @Body() dto: LocationDto) {
+    await this.presence.updateLocation(this.id(u), dto); return { ok: true };
+  }
+
+  @Get('offer') async offer(@CurrentUser() u: JwtUser) {
+    const [offer] = await this.db.select().from(orderOffers)
+      .where(and(eq(orderOffers.driverId, this.id(u)), eq(orderOffers.status, 'SENT')))
+      .orderBy(desc(orderOffers.createdAt)).limit(1);
+    if (!offer) return null;
+    const o = await this.orders.getForUser(offer.orderId, { ...u, role: 'ADMIN' });
+    return { offerId: offer.id, expiresAt: offer.expiresAt, order: {
+      id: o.id, number: o.number, fromAddress: o.fromAddress, fromLat: o.fromLat, fromLng: o.fromLng,
+      toAddress: o.toAddress, toLat: o.toLat, toLng: o.toLng, price: o.estimatedPrice, tariff: o.tariff.name,
+      paymentMethod: o.paymentMethod, pickupDistanceM: offer.distanceM, comment: o.comment, clientRating: o.client.rating,
+    } };
+  }
+
+  @Get('orders/active') active(@CurrentUser() u: JwtUser) { return this.orders.driverActive(this.id(u)); }
+  @Get('orders/next') next(@CurrentUser() u: JwtUser) { return this.orders.driverActive(this.id(u), 'next'); }
+
+  // ---- эфир: водитель сам выбирает заказ
+  @Get('air') air(@CurrentUser() u: JwtUser) { return this.dispatch.airFor(this.id(u)); }
+  @Post('air/:id/take') takeAir(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.dispatch.takeFromAir(this.id(u), id); }
+
+  // ---- фильтры, «Домой», цепочка
+  @Get('filters') async getFilters(@CurrentUser() u: JwtUser) {
+    const [d] = await this.db.select({ filters: drivers.filters, chainEnabled: drivers.chainEnabled, priority: drivers.priority,
+      acceptMode: drivers.acceptMode }).from(drivers).where(eq(drivers.id, this.id(u)));
+    return d;
+  }
+  @Post('filters') async setFilters(@CurrentUser() u: JwtUser, @Body() dto: FiltersDto) {
+    const { chainEnabled, ...filters } = dto;
+    await this.db.update(drivers).set({ filters, ...(chainEnabled !== undefined ? { chainEnabled } : {}) })
+      .where(eq(drivers.id, this.id(u)));
+    await this.presence.syncState(this.id(u));
+    return this.getFilters(u);
+  }
+  @Get('orders') history(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
+    return this.orders.history({ driverId: this.id(u) }, q.limit, q.offset);
+  }
+  @Post('orders/:id/accept') accept(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.dispatch.accept(this.id(u), id); }
+  @Post('orders/:id/decline') decline(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.dispatch.decline(this.id(u), id); }
+  @Post('orders/:id/arrived') arrived(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.arrived(this.id(u), id); }
+  @Post('orders/:id/start') start(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.start(this.id(u), id); }
+  @Post('orders/:id/complete') complete(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.complete(this.id(u), id); }
+  @Post('orders/:id/cancel') cancel(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: CancelDto) {
+    return this.orders.cancelByDriver(this.id(u), id, dto.reason);
+  }
+  @Post('orders/:id/rate') rate(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: RateDto) {
+    return this.orders.rateByDriver(this.id(u), id, dto.rating);
+  }
+
+  @Get('preorders') preorders(@CurrentUser() u: JwtUser) { return this.orders.availablePreorders(this.id(u)); }
+  @Get('preorders/mine') async myPreorders(@CurrentUser() u: JwtUser) {
+    return this.db.select().from(orders).where(and(eq(orders.driverId, this.id(u)), eq(orders.status, 'SCHEDULED')))
+      .orderBy(orders.scheduledAt);
+  }
+  @Post('preorders/:id/take') take(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.takePreorder(this.id(u), id); }
+  @Post('preorders/:id/release') release(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.releasePreorder(this.id(u), id); }
+
+  @Get('stats') stats(@CurrentUser() u: JwtUser) { return this.orders.driverStats(this.id(u)); }
+  @Get('transactions') transactions(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
+    return this.db.select().from(driverTransactions).where(eq(driverTransactions.driverId, this.id(u)))
+      .orderBy(desc(driverTransactions.createdAt)).limit(q.limit ?? 50).offset(q.offset ?? 0);
+  }
+}
+
+/** Фоновые задачи. */
+@Injectable()
+class OrdersScheduler {
+  constructor(private orders: OrdersService, private presence: PresenceService) {}
+  @Cron(CronExpression.EVERY_30_SECONDS) async preorders() { await this.orders.activateDuePreorders(); }
+  @Cron(CronExpression.EVERY_30_SECONDS) async stale() { await this.presence.cleanupStale(); }
+}
+
+@Module({
+  imports: [AuthModule],
+  controllers: [ClientOrdersController, DriverController],
+  providers: [OrdersService, OrdersScheduler],
+  exports: [OrdersService],
+})
+export class OrdersModule {}

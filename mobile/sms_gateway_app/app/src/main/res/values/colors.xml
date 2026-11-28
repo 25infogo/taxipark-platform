@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#FFD400</color>
+    <color name="ink">#21201F</color>
+    <color name="ok">#2E9E44</color>
+    <color name="danger">#E5402F</color>
+</resources>

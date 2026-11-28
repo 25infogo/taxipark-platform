@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.dart_tool/
+*.log
+backend/.env
+backend/.env.demo
+backend/uploads/
+.demo-loaded
+startup-error.log
+taxipark-log.txt

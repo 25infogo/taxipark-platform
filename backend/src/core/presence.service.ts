@@ -1,0 +1,207 @@
+// Присутствие водителей: онлайн/офлайн, координаты (Redis GEO), учёт пробега в поездке.
+//
+// Ключи Redis:
+//   drivers:geo                  GEO-набор водителей на линии (только со свежими координатами)
+//   driver:state:<driverId>      HASH { busy: 0|1, classes: "ECONOMY,COMFORT", userId, offer, order, lastSeen }
+//   trip:<orderId>:last          последняя точка поездки "lat,lng,ts"
+//   trip:<orderId>:dist          накопленный пробег, м
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { and, eq, isNull, sql } from 'drizzle-orm';
+import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
+import { haversineM, isValidCoord } from '../common/geo';
+import { cars, drivers, driverShifts, orders, routePoints, users } from '../db/schema';
+import { LocationSink, RealtimeService } from './realtime';
+import { licenseBlockReason } from '../common/license';
+
+@Injectable()
+export class PresenceService implements LocationSink {
+  private log = new Logger('Presence');
+  private lastDbWrite = new Map<string, number>();
+
+  constructor(
+    @InjectDb() private db: DB, private redis: RedisService, private rt: RealtimeService, private settings: SettingsService,
+  ) {}
+
+  async goOnline(driverId: string) {
+    const [d] = await this.db.select().from(drivers).where(eq(drivers.id, driverId));
+    const [car] = await this.db.select().from(cars).where(eq(cars.driverId, driverId));
+    const s = await this.settings.get();
+    if (!d) throw new ForbiddenException('Профиль водителя не найден');
+    if (d.status !== 'APPROVED') throw new ForbiddenException(d.status === 'PENDING' ? 'Анкета на проверке' : 'Аккаунт заблокирован');
+    if (!(d.services ?? ['TAXI']).includes('TAXI'))
+      throw new ForbiddenException('Вы работаете на межгороде или линии — используйте приложение «TaxiPark Маршрут»');
+    if (!car || car.classes.length === 0) throw new ForbiddenException('Автомобиль не допущен ни к одному тарифу');
+    if (s.requireDocs && d.docsStatus !== 'APPROVED') throw new ForbiddenException('Загрузите фото документов и дождитесь проверки');
+    if (s.requireTaxiLicense) {
+      const reason = licenseBlockReason(d);
+      if (reason) throw new ForbiddenException(reason);
+    }
+    if (d.balance < s.minDriverBalance) throw new ForbiddenException(`Пополните баланс: минимум ${s.minDriverBalance} сум`);
+
+    if (!d.online) {
+      await this.db.update(drivers).set({ online: true }).where(eq(drivers.id, driverId));
+      await this.db.insert(driverShifts).values({ driverId });
+    }
+    const [active] = await this.db.select({ id: orders.id }).from(orders).where(and(
+      eq(orders.driverId, driverId), sql`${orders.status} in ('ASSIGNED','ARRIVED','IN_PROGRESS')`));
+    await this.redis.hset(`driver:state:${driverId}`, {
+      busy: active ? '1' : '0', classes: car.classes.join(','), userId: d.userId, order: active?.id ?? '', offer: '', next: '',
+    });
+    await this.syncState(driverId);
+    if (d.lastLat && d.lastLng) await this.redis.geoadd('drivers:geo', d.lastLng, d.lastLat, driverId);
+    this.rt.toAdmins('driver:status', { driverId, online: true });
+    return { online: true };
+  }
+
+  /** Перенос в Redis параметров, влияющих на распределение: приоритет, режим, фильтры, рейтинг. */
+  async syncState(driverId: string) {
+    const key = `driver:state:${driverId}`;
+    if (!(await this.redis.exists(key))) return;
+    const [d] = await this.db.select({ priority: drivers.priority, acceptMode: drivers.acceptMode, filters: drivers.filters,
+      chain: drivers.chainEnabled, rating: users.rating }).from(drivers).innerJoin(users, eq(users.id, drivers.userId))
+      .where(eq(drivers.id, driverId));
+    if (!d) { await this.redis.del(key); await this.redis.zrem('drivers:geo', driverId); return; } // водитель удалён — убрать «призрака»
+    const [car] = await this.db.select().from(cars).where(eq(cars.driverId, driverId));
+    await this.redis.hset(key, {
+      priority: String(d.priority), mode: d.acceptMode ?? '', filters: JSON.stringify(d.filters ?? {}),
+      chain: d.chain ? '1' : '0', rating: String(d.rating), classes: car?.classes.join(',') ?? '',
+    });
+    const s = await this.settings.get();
+    const mode = d.acceptMode ?? s.dispatchMode;
+    // водители, которые видят эфир, подписываются на его обновления
+    if (mode === 'AUTO') this.rt.server?.in(`driver:${driverId}`).socketsLeave('air');
+    else this.rt.server?.in(`driver:${driverId}`).socketsJoin('air');
+  }
+
+  async goOffline(driverId: string) {
+    const st = await this.redis.hgetall(`driver:state:${driverId}`);
+    if (st.order || st.next) throw new BadRequestException('Завершите текущий заказ перед уходом с линии');
+    await this.db.update(drivers).set({ online: false }).where(eq(drivers.id, driverId));
+    await this.db.update(driverShifts).set({ endedAt: new Date() })
+      .where(and(eq(driverShifts.driverId, driverId), isNull(driverShifts.endedAt)));
+    await this.redis.zrem('drivers:geo', driverId);
+    await this.redis.del(`driver:state:${driverId}`);
+    this.rt.toAdmins('driver:status', { driverId, online: false });
+    return { online: false };
+  }
+
+  async updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number }) {
+    if (!p || !isValidCoord(p.lat, p.lng)) return;
+    if (p.accuracy && p.accuracy > 100) return; // слишком неточная точка GPS
+    const key = `driver:state:${driverId}`;
+    const st = await this.redis.hgetall(key);
+    const now = Date.now();
+    if (st.classes) {
+      // водитель на линии
+      await this.redis.geoadd('drivers:geo', p.lng, p.lat, driverId);
+      await this.redis.hset(key, { lastSeen: String(now), heading: String(p.heading ?? 0) });
+    }
+    // в БД пишем не чаще раза в 30 секунд — для истории и для восстановления после рестарта
+    if (now - (this.lastDbWrite.get(driverId) ?? 0) > 30_000) {
+      this.lastDbWrite.set(driverId, now);
+      await this.db.update(drivers).set({ lastLat: p.lat, lastLng: p.lng, lastSeenAt: new Date() }).where(eq(drivers.id, driverId));
+    }
+    const payload = { driverId, lat: p.lat, lng: p.lng, heading: p.heading ?? 0, orderId: st.order || null };
+    this.rt.toAdmins('driver:location', payload);
+    if (st.order) {
+      this.rt.toOrder(st.order, 'driver:location', payload);
+      await this.trackTrip(st.order, p.lat, p.lng, now);
+    }
+  }
+
+  /** Накопление пробега в статусе IN_PROGRESS с фильтрацией GPS-шума и «прыжков». */
+  private async trackTrip(orderId: string, lat: number, lng: number, now: number) {
+    const status = await this.redis.get(`trip:${orderId}:on`);
+    if (!status) return;
+    const lastRaw = await this.redis.get(`trip:${orderId}:last`);
+    await this.redis.set(`trip:${orderId}:last`, `${lat},${lng},${now}`, 'EX', 86400);
+    if (!lastRaw) return;
+    const [plat, plng, pts] = lastRaw.split(',').map(Number);
+    const d = haversineM(plat, plng, lat, lng);
+    const dt = (now - pts) / 1000;
+    const speedKmh = dt > 0 ? (d / dt) * 3.6 : 0;
+    if (d < 5 || speedKmh > 180) return; // дрожание на месте или телепорт
+    await this.redis.incrby(`trip:${orderId}:dist`, Math.round(d));
+    // точку маршрута сохраняем, если сдвинулись хотя бы на 30 м
+    if (d >= 30 || dt > 15) await this.db.insert(routePoints).values({ orderId, lat, lng });
+  }
+
+  async startTrip(orderId: string) {
+    await this.redis.set(`trip:${orderId}:on`, '1', 'EX', 86400);
+    await this.redis.set(`trip:${orderId}:dist`, '0', 'EX', 86400);
+    await this.redis.del(`trip:${orderId}:last`);
+  }
+
+  async finishTrip(orderId: string): Promise<number> {
+    const dist = Number((await this.redis.get(`trip:${orderId}:dist`)) ?? 0);
+    await this.redis.del(`trip:${orderId}:on`, `trip:${orderId}:dist`, `trip:${orderId}:last`);
+    return dist;
+  }
+
+  /**
+   * Назначить водителю заказ или освободить его.
+   * Если у водителя уже идёт поездка — новый заказ становится «следующим» (цепочка).
+   * При освобождении следующий заказ становится текущим. Возвращает 'current' | 'next'.
+   */
+  async setBusy(driverId: string, orderId: string | null, finishedOrderId?: string): Promise<'current' | 'next' | null> {
+    const key = `driver:state:${driverId}`;
+    if (!(await this.redis.exists(key))) return null;
+    const st = await this.redis.hgetall(key);
+    if (orderId) {
+      if (st.order && st.order !== orderId) {
+        await this.redis.hset(key, { next: orderId, offer: '' });
+        return 'next';
+      }
+      await this.redis.hset(key, { busy: '1', order: orderId, offer: '' });
+      return 'current';
+    }
+    // освобождение: если отменён «следующий» — просто убираем его
+    if (finishedOrderId && st.next === finishedOrderId) { await this.redis.hset(key, { next: '' }); return null; }
+    if (st.next) {
+      await this.redis.hset(key, { busy: '1', order: st.next, next: '', offer: '', tripTo: '' });
+      return 'current';
+    }
+    await this.redis.hset(key, { busy: '0', order: '', offer: '', tripTo: '' });
+    return null;
+  }
+
+  async seesAir(driverId: string) {
+    const st = await this.redis.hgetall(`driver:state:${driverId}`);
+    if (!st.classes) return false;
+    const s = await this.settings.get();
+    return (st.mode || s.dispatchMode) !== 'AUTO';
+  }
+
+  /** Точка высадки текущей поездки — нужна для подбора следующего заказа по цепочке. */
+  async setTripTarget(driverId: string, lat: number | null, lng: number | null) {
+    const key = `driver:state:${driverId}`;
+    if (await this.redis.exists(key)) await this.redis.hset(key, { tripTo: lat !== null && lng !== null ? `${lat},${lng}` : '' });
+  }
+
+  /** Убираем из поиска водителей, которые давно не присылали координаты (потеря сети, убитое приложение). */
+  async cleanupStale() {
+    const s = await this.settings.get();
+    const ids = await this.redis.zrange('drivers:geo', '0', '-1');
+    for (const id of ids) {
+      const last = Number(await this.redis.hget(`driver:state:${id}`, 'lastSeen'));
+      if (!last || Date.now() - last > s.driverLocationStaleSec * 1000) await this.redis.zrem('drivers:geo', id);
+    }
+  }
+
+  async onlineDrivers() {
+    const ids = await this.redis.zrange('drivers:geo', '0', '-1');
+    if (!ids.length) return [];
+    const pos = await this.redis.geopos('drivers:geo', ...ids);
+    const res = [];
+    for (let i = 0; i < ids.length; i++) {
+      const st = await this.redis.hgetall(`driver:state:${ids[i]}`);
+      if (!pos[i]) continue;
+      res.push({
+        driverId: ids[i], lng: Number(pos[i]![0]), lat: Number(pos[i]![1]),
+        busy: st.busy === '1', order: st.order || null, classes: (st.classes ?? '').split(',').filter(Boolean),
+        heading: Number(st.heading ?? 0),
+      });
+    }
+    return res;
+  }
+}
