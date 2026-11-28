@@ -59,6 +59,7 @@ function Login() {
         <label>Телефон<input value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
         <label>Пароль<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         <button type="submit">Войти</button>
+        <a href="/download" style={{ display: 'block', textAlign: 'center', marginTop: 12, color: '#555' }}>Скачать приложения для пассажиров и водителей</a>
       </form>
     </div>
   );

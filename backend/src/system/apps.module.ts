@@ -14,6 +14,7 @@ import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Min } from 'clas
 import { createHash } from 'crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import * as QRCode from 'qrcode';
 import type { Response } from 'express';
 import { and, desc, eq, isNotNull, lt, sql } from 'drizzle-orm';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
@@ -208,23 +209,7 @@ class PublicController {
 
   @Get('download')
   async page(@Res() res: Response) {
-    const block = async (app: 'driver' | 'client' | 'route', title: string) => {
-      const a = await this.apps.latest(app, 'android');
-      const i = await this.apps.latest(app, 'ios');
-      return `<section><h2>${title}</h2>
-        ${a ? `<a class="btn" href="${this.apps.downloadUrl(a)}">Android · ${a.version}</a>` : '<p class="m">Android — скоро</p>'}
-        ${i?.storeUrl ? `<a class="btn dark" href="${i.storeUrl}">iPhone · ${i.version}</a>` : '<p class="m">iPhone — скоро</p>'}
-        ${a?.changelog ? `<p class="m">${escapeHtml(a.changelog)}</p>` : ''}</section>`;
-    };
-    res.type('html').send(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TaxiPark — скачать приложение</title><style>
-body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f5f4f2;margin:0;padding:24px;color:#21201f}
-main{max-width:480px;margin:0 auto}h1{font-size:28px}section{background:#fff;border-radius:18px;padding:18px;margin:14px 0}
-.btn{display:block;text-align:center;background:#ffd400;color:#21201f;text-decoration:none;font-weight:700;padding:14px;border-radius:14px;margin:8px 0}
-.btn.dark{background:#21201f;color:#fff}.m{color:#8c8c8c;font-size:14px;white-space:pre-line}</style></head><body><main>
-<h1>TaxiPark</h1>${await block('driver', 'Для водителей такси')}${await block('route', 'Для водителей межгорода и линий — «TaxiPark Маршрут»')}${await block('client', 'Для пассажиров')}
-<p class="m">Android: после скачивания разрешите установку из этого источника. Приложение само сообщит о новых версиях.</p>
-</main></body></html>`);
+    res.type('html').send(await downloadPage(this.apps));
   }
 }
 
@@ -252,3 +237,70 @@ const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 
 @Module({ controllers: [AppsController, PublicController], providers: [AppsService], exports: [AppsService] })
 export class AppsModule {}
+
+
+// ---------------------------------------------------------------- публичная страница скачивания
+// Открывается по адресу https://домен/download. На компьютере показывает QR-код: навёл камеру телефона —
+// открылась эта же страница на телефоне. Версии и файлы берутся из раздела «Приложения» (или публикации CI).
+const ICONS: Record<string, string> = {
+  client: '<path d="M5 17h14l-1.5-6.5A2 2 0 0 0 15.6 9H8.4a2 2 0 0 0-1.9 1.5L5 17Z"/><circle cx="8" cy="17.5" r="1.8"/><circle cx="16" cy="17.5" r="1.8"/><path d="M9.5 6h5"/>',
+  driver: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/><path d="M12 4v5.8M5.2 15.5l5-2.5M18.8 15.5l-5-2.5"/>',
+  route: '<path d="M6 19V8a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11"/><path d="M6 13h12"/><circle cx="9" cy="16" r="1"/><circle cx="15" cy="16" r="1"/><path d="M4 21h16"/>',
+};
+const APP_INFO: { app: 'client' | 'driver' | 'route'; title: string; text: string }[] = [
+  { app: 'client', title: 'TaxiPark — для пассажиров', text: 'Такси по городу, межгород по местам или целиком, городские линии с остановками. Оплата наличными или картой.' },
+  { app: 'driver', title: 'TaxiPark Водитель', text: 'Для водителей такси: заказы рядом, эфир, навигатор, баланс и вывод денег через Telegram.' },
+  { app: 'route', title: 'TaxiPark Маршрут', text: 'Для водителей межгорода и городских линий (машины на 7+ мест): рейсы, заявки пассажиров, посадка по местам.' },
+];
+
+async function downloadPage(apps: AppsService) {
+  const page = `${publicUrl()}/download`;
+  const qr = await QRCode.toString(page, { type: 'svg', margin: 1, color: { dark: '#21201f', light: '#ffffff' } });
+  const mb = (b?: number | null) => (b ? `${(b / 1048576).toFixed(0)} МБ` : '');
+  const day = (d?: Date | null) => (d ? new Date(d).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' }) : '');
+  const cards: string[] = [];
+  for (const x of APP_INFO) {
+    const a = await apps.latest(x.app, 'android');
+    const i = await apps.latest(x.app, 'ios');
+    const meta = a ? [`версия ${escapeHtml(a.version)}`, mb(a.size), a.createdAt ? `от ${day(a.createdAt)}` : ''].filter(Boolean).join(' · ') : '';
+    cards.push(`<article class="card">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[x.app]}</svg></div>
+      <h2>${x.title}</h2><p>${x.text}</p>
+      ${a ? `<a class="btn" href="${apps.downloadUrl(a)}">Скачать для Android</a><p class="meta">${meta}</p>` : '<span class="btn off">Android — скоро</span>'}
+      ${i?.storeUrl ? `<a class="btn dark" href="${i.storeUrl}">iPhone · App Store</a>` : '<p class="meta">iPhone — скоро</p>'}
+      ${a?.changelog ? `<details><summary>Что нового</summary><p>${escapeHtml(a.changelog)}</p></details>` : ''}
+    </article>`);
+  }
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TaxiPark — скачать приложение</title><meta name="description" content="Приложения TaxiPark для пассажиров и водителей: такси, межгород и городские линии">
+<style>
+*{box-sizing:border-box}body{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#f5f4f2;margin:0;color:#21201f}
+header{background:#ffd400}.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+.hero{display:flex;gap:32px;align-items:center;justify-content:space-between;padding:40px 0 44px}
+.brand{font-weight:800;font-size:15px;letter-spacing:.3px;background:#21201f;color:#ffd400;display:inline-block;padding:6px 12px;border-radius:10px}
+h1{font-size:40px;line-height:1.1;margin:16px 0 10px;max-width:560px}.lead{font-size:17px;max-width:520px;margin:0}
+.qr{background:#fff;border-radius:20px;padding:14px;text-align:center;width:210px;flex-shrink:0;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+.qr svg{width:180px;height:180px;display:block}.qr p{margin:8px 0 0;font-size:13px;color:#555}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:-22px 0 28px}
+.card{background:#fff;border-radius:22px;padding:22px;display:flex;flex-direction:column;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.ic{width:52px;height:52px;border-radius:15px;background:#ffd400;display:flex;align-items:center;justify-content:center}.ic svg{width:30px;height:30px}
+h2{font-size:20px;margin:14px 0 6px}.card>p{color:#555;margin:0 0 16px;flex:1;line-height:1.45}
+.btn{display:block;text-align:center;background:#ffd400;color:#21201f;text-decoration:none;font-weight:700;padding:14px;border-radius:14px;margin:6px 0 0}
+.btn.dark{background:#21201f;color:#fff}.btn.off{background:#eee;color:#999}.meta{font-size:13px;color:#8c8c8c;margin:8px 0 0;text-align:center}
+details{margin-top:12px;font-size:14px;color:#555}summary{cursor:pointer;font-weight:600}
+.steps{background:#fff;border-radius:22px;padding:22px;margin-bottom:28px}.steps h3{margin:0 0 12px;font-size:19px}
+ol{margin:0;padding-left:22px;line-height:1.7}footer{color:#8c8c8c;font-size:13px;padding:0 0 32px}
+@media(max-width:860px){.grid{grid-template-columns:1fr;margin-top:-18px}.qr{display:none}h1{font-size:30px}.hero{padding:28px 0 38px}}
+</style></head><body>
+<header><div class="wrap hero"><div><span class="brand">TaxiPark</span>
+<h1>Такси, межгород и городские линии — в одном приложении</h1>
+<p class="lead">Скачайте приложение для пассажира или для водителя. Установка с этой страницы, обновления приходят сами.</p></div>
+<div class="qr">${qr}<p>Наведите камеру телефона, чтобы открыть эту страницу на нём</p></div></div></header>
+<main class="wrap"><div class="grid">${cards.join('')}</div>
+<section class="steps"><h3>Как установить на Android</h3><ol>
+<li>Нажмите «Скачать для Android» — файл сохранится в «Загрузки».</li>
+<li>Откройте скачанный файл. Если телефон спросит — разрешите установку из этого источника (браузера или «Файлов»).</li>
+<li>Нажмите «Установить». Войдите по номеру телефона — код придёт в SMS.</li>
+</ol><p class="meta" style="text-align:left">Нужен Android 8.0 или новее. Новые версии приложение предложит установить само.</p></section>
+<footer>© TaxiPark</footer></main></body></html>`;
+}
