@@ -21,6 +21,8 @@ import {
   broadcasts, calls, cars, docTypeEnum, driverDocuments, drivers, favoriteDrivers, incidents, orders, routePoints,
   ticketMessages, tickets, users,
 } from '../db/schema';
+/** Расширение берём из проверенного типа, а не из имени файла клиента (иначе можно подложить .html/.svg). */
+const IMG_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic' };
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), 'uploads');
 const REQUIRED_DOCS = ['LICENSE_FRONT', 'LICENSE_BACK', 'TECH_PASSPORT_FRONT', 'CAR_FRONT', 'CAR_BACK', 'CAR_LEFT', 'CAR_RIGHT', 'SELFIE'];
@@ -198,7 +200,7 @@ class ServiceController {
     if (!file || !/^image\/(jpeg|png|webp|heic)$/.test(file.mimetype)) throw new BadRequestException('Нужна фотография JPG/PNG');
     const dir = join(UPLOAD_DIR, 'drivers', u.driverId);
     mkdirSync(dir, { recursive: true });
-    const name = `${type}_${Date.now()}${extname(file.originalname) || '.jpg'}`;
+    const name = `${type}_${Date.now()}${IMG_EXT[file.mimetype] ?? '.jpg'}`;
     writeFileSync(join(dir, name), file.buffer);
     const [doc] = await this.db.insert(driverDocuments).values({ driverId: u.driverId, type: type as any, path: join('drivers', u.driverId, name) })
       .onConflictDoUpdate({ target: [driverDocuments.driverId, driverDocuments.type],
@@ -228,6 +230,13 @@ class ServiceController {
     const [d] = await this.db.select().from(driverDocuments).where(eq(driverDocuments.id, id));
     const path = d && join(UPLOAD_DIR, d.path);
     if (!path || !existsSync(path)) throw new NotFoundException();
+    // отдаём только как картинку: старые файлы с чужим расширением не смогут исполниться в браузере
+    const ext = extname(path).toLowerCase();
+    const type = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.heic': 'image/heic' }[ext];
+    res.setHeader('Content-Type', type ?? 'application/octet-stream');
+    if (!type) res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=600');
     createReadStream(path).pipe(res);
   }

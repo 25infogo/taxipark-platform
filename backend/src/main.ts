@@ -5,8 +5,15 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
+  // на публичном сервере (https) без надёжного JWT_SECRET любой сможет подделать токен администратора
+  const secret = process.env.JWT_SECRET ?? '';
+  if (/^https:/i.test(process.env.PUBLIC_URL ?? '') && (secret.length < 32 || secret === 'dev-secret')) {
+    throw new Error('JWT_SECRET не задан или слишком короткий (нужно 32+ символа). Запуск на публичном сервере остановлен');
+  }
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // публичные страницы без префикса: скачивание приложений и ссылка отслеживания поездки
+  app.disable('x-powered-by');
+  app.set('trust proxy', 'loopback, uniquelocal'); // реальный IP клиента за Caddy/nginx — для лимита попыток входа
   app.setGlobalPrefix('api', { exclude: ['health', { path: 'download', method: RequestMethod.GET },
     { path: 'download/:file', method: RequestMethod.GET }, { path: 't/:token', method: RequestMethod.GET }] });
   app.enableCors({ origin: (process.env.CORS_ORIGINS ?? '*').split(',') });

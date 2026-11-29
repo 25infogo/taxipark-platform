@@ -26,6 +26,8 @@ import { PresenceService } from '../core/presence.service';
 import { TelegramService } from '../finance/telegram.service';
 import { cars, driverDocuments, drivers, users } from '../db/schema';
 import { licenseBlockReason, normalizeLicense } from '../common/license';
+/** Расширение берём из проверенного типа, а не из имени файла клиента (иначе можно подложить .html/.svg). */
+const IMG_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic' };
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), 'uploads');
 const DAY = 24 * 3600 * 1000;
@@ -86,7 +88,7 @@ export class TaxiLicenseService {
       if (!/^image\/(jpeg|png|webp|heic)$/.test(file.mimetype)) throw new BadRequestException('Нужна фотография JPG/PNG');
       const dir = join(UPLOAD_DIR, 'drivers', driverId);
       mkdirSync(dir, { recursive: true });
-      const name = `TAXI_LICENSE_${Date.now()}${extname(file.originalname) || '.jpg'}`;
+      const name = `TAXI_LICENSE_${Date.now()}${IMG_EXT[file.mimetype] ?? '.jpg'}`;
       writeFileSync(join(dir, name), file.buffer);
       const path = join('drivers', driverId, name);
       await this.db.insert(driverDocuments).values({ driverId, type: 'TAXI_LICENSE', path })

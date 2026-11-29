@@ -2,7 +2,7 @@
 // Платёжная система передаёт один идентификатор (merchant_trans_id / account.order_id) —
 // это либо id заказа, либо id пополнения (topup). Сервис сам определяет, что оплачивается.
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { DB, InjectDb } from '../common/infra';
 import { WalletService } from '../billing/billing.module';
@@ -12,6 +12,14 @@ import { OrdersService } from '../orders/orders.service';
 import { TelegramService } from './telegram.service';
 
 const md5 = (s: string) => createHash('md5').update(s).digest('hex');
+/** Сравнение подписей за постоянное время (без утечки через тайминг). */
+const safeEq = (a: string, b: string) => {
+  const x = Buffer.from(String(a ?? '')), y = Buffer.from(String(b ?? ''));
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+/** Платёжная система подключена, только если задан её секретный ключ: без ключа подпись подделывается. */
+export const providerReady = (p: 'CLICK' | 'PAYME') =>
+  p === 'CLICK' ? !!(process.env.CLICK_SECRET_KEY && process.env.CLICK_SERVICE_ID) : !!(process.env.PAYME_KEY && process.env.PAYME_MERCHANT_ID);
 const PAYME_TIMEOUT_MS = 12 * 3600_000;
 
 type Payable = { kind: 'order' | 'topup'; id: string; amount: number; payable: boolean; paid: boolean };
@@ -66,6 +74,7 @@ export class PaymentsService {
   }
 
   async orderLink(clientId: string, orderId: string, provider: 'CLICK' | 'PAYME') {
+    if (!providerReady(provider)) throw new BadRequestException('Онлайн-оплата через эту систему не подключена');
     const [o] = await this.db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.clientId, clientId)));
     if (!o) throw new BadRequestException('Заказ не найден');
     if (!['PENDING', 'FAILED'].includes(o.paymentStatus) || !o.toPay) throw new BadRequestException('Заказ не требует оплаты');
@@ -73,6 +82,7 @@ export class PaymentsService {
   }
 
   async topup(driverId: string, amount: number, provider: 'CLICK' | 'PAYME') {
+    if (!providerReady(provider)) throw new BadRequestException('Онлайн-оплата через эту систему не подключена');
     if (amount < 5000 || amount > 5_000_000) throw new BadRequestException('Сумма пополнения от 5 000 до 5 000 000 сум');
     const [t] = await this.db.insert(topups).values({ driverId, amount, provider }).returning();
     return { topupId: t.id, url: this.paymentUrl(t.id, amount, provider) };
@@ -84,10 +94,11 @@ export class PaymentsService {
     const secret = process.env.CLICK_SECRET_KEY ?? '';
     const { click_trans_id, service_id, merchant_trans_id, amount, action, sign_time, sign_string, merchant_prepare_id } = body;
     const base = { click_trans_id, merchant_trans_id };
+    if (!providerReady('CLICK')) return { ...base, error: -1, error_note: 'SIGN CHECK FAILED' };
     const expected = stage === 'prepare'
       ? md5(`${click_trans_id}${service_id}${secret}${merchant_trans_id}${amount}${action}${sign_time}`)
       : md5(`${click_trans_id}${service_id}${secret}${merchant_trans_id}${merchant_prepare_id}${amount}${action}${sign_time}`);
-    if (expected !== sign_string) return { ...base, error: -1, error_note: 'SIGN CHECK FAILED' };
+    if (!safeEq(expected, sign_string)) return { ...base, error: -1, error_note: 'SIGN CHECK FAILED' };
     if ((stage === 'prepare' && action !== '0') || (stage === 'complete' && action !== '1')) {
       return { ...base, error: -3, error_note: 'Action not found' };
     }
@@ -120,7 +131,7 @@ export class PaymentsService {
       id: rpc?.id, error: { code, message: { ru: message, uz: message, en: message }, data },
     });
     const expected = 'Basic ' + Buffer.from(`Paycom:${process.env.PAYME_KEY ?? ''}`).toString('base64');
-    if (auth !== expected) return err(-32504, 'Недостаточно привилегий');
+    if (!providerReady('PAYME') || !safeEq(auth ?? '', expected)) return err(-32504, 'Недостаточно привилегий');
     const p = rpc.params ?? {};
     const result = (r: object) => ({ id: rpc.id, result: r });
 

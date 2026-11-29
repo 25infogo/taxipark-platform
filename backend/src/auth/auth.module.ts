@@ -3,7 +3,7 @@
 // Один и тот же номер может быть и клиентом, и водителем.
 import {
   BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Injectable, Module, Patch,
-  Post, UnauthorizedException, Delete, Param, Headers,
+  Post, UnauthorizedException, Delete, Param, Headers, Ip,
 } from '@nestjs/common';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
@@ -96,12 +96,21 @@ export class AuthService {
     return this.loginByPhone(dto.phone, dto.app, dto.referralCode);
   }
 
-  async passwordLogin(dto: PasswordLoginDto) {
-    const [user] = await this.db.select().from(users).where(eq(users.phone, dto.phone));
-    if (!user?.passwordHash || !['ADMIN', 'DISPATCHER'].includes(user.role) || user.blocked) {
-      throw new UnauthorizedException('Неверный логин или пароль');
+  async passwordLogin(dto: PasswordLoginDto, ip = '') {
+    // защита от перебора: 10 неудачных попыток на номер или 30 с одного IP — блокировка на 15 минут
+    const keys = [`login:fail:p:${dto.phone}`, `login:fail:ip:${ip}`];
+    const [byPhone, byIp] = await Promise.all(keys.map((k) => this.redis.get(k)));
+    if (Number(byPhone) >= 10 || Number(byIp) >= 30) {
+      throw new HttpException('Слишком много неудачных попыток входа. Попробуйте через 15 минут', HttpStatus.TOO_MANY_REQUESTS);
     }
-    if (!(await bcrypt.compare(dto.password, user.passwordHash))) throw new UnauthorizedException('Неверный логин или пароль');
+    const fail = async () => {
+      for (const k of keys) { await this.redis.incr(k); await this.redis.expire(k, 900); }
+      throw new UnauthorizedException('Неверный логин или пароль');
+    };
+    const [user] = await this.db.select().from(users).where(eq(users.phone, dto.phone));
+    if (!user?.passwordHash || !['ADMIN', 'DISPATCHER'].includes(user.role) || user.blocked) return fail();
+    if (!(await bcrypt.compare(dto.password, user.passwordHash))) return fail();
+    await this.redis.del(keys[0]);
     return this.issueTokens(user.id, user.role as 'ADMIN' | 'DISPATCHER');
   }
 
@@ -197,7 +206,7 @@ class AuthController {
   @Post('otp/verify') verify(@Body() dto: OtpVerifyDto) { return this.auth.verifyOtp(dto); }
   @Post('telegram/start') tgStart(@Body() dto: TgStartDto) { return this.auth.telegramStart(dto.app); }
   @Post('telegram/check') tgCheck(@Body() dto: TgCheckDto) { return this.auth.telegramCheck(dto); }
-  @Post('login') login(@Body() dto: PasswordLoginDto) { return this.auth.passwordLogin(dto); }
+  @Post('login') login(@Body() dto: PasswordLoginDto, @Ip() ip: string) { return this.auth.passwordLogin(dto, ip); }
   @Post('refresh') refresh(@Body() dto: RefreshDto) { return this.auth.refresh(dto.refreshToken); }
 }
 
@@ -233,7 +242,7 @@ class MeController {
 }
 
 @Module({
-  imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-secret' })],
+  imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET || 'dev-secret' })],
   controllers: [AuthController, MeController],
   providers: [AuthService, JwtAuthGuard],
   exports: [AuthService],
