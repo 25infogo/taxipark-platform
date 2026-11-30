@@ -35,11 +35,14 @@ export default function Maps() {
       setTest(await api('/admin/maps/test', { method: 'POST' }));
     } catch (e) { toast.err(e); } finally { setBusy(false); }
   };
-  const switchTo = (provider: 'yandex' | 'google') => {
+  const switchTo = (provider: 'yandex' | 'google' | 'osm') => {
     const msg = provider === 'google'
       ? 'Переключить на Google Maps?\n\nАдмин-панель переключится сразу (после F5). Приложения переключатся при следующем запуске — в их сборке должен быть ключ Google Maps SDK (Android/iOS).'
-      : 'Переключить на Яндекс Карты?';
-    if (confirm(msg)) save({ provider }, provider === 'google' ? 'Включены карты Google' : 'Включены Яндекс Карты');
+      : provider === 'osm'
+        ? 'Переключить на OpenStreetMap?\n\nБесплатно и без ключей: карта, поиск адресов и маршруты в панели и приложениях. Пробок нет, адреса в махаллях иногда неполные. Приложения переключатся при следующем запуске (нужна версия 1.0.3 или новее).'
+        : 'Переключить на Яндекс Карты?';
+    const names = { yandex: 'Яндекс Карты', google: 'карты Google', osm: 'карты OpenStreetMap' };
+    if (confirm(msg)) save({ provider }, `Включены ${names[provider]}`);
   };
 
   const u = data.usage;
@@ -47,19 +50,21 @@ export default function Maps() {
     <>
       {toast.node}
       <div className="stats">
-        <Stat label="Сейчас используются" value={data.provider === 'google' ? 'Google Maps' : 'Яндекс Карты'} hint="админ-панель и приложения" />
+        <Stat label="Сейчас используются" value={({ google: 'Google Maps', osm: 'OpenStreetMap', yandex: 'Яндекс Карты' } as any)[data.provider] ?? 'Яндекс Карты'} hint="админ-панель и приложения" />
         <Stat label={`Запросы Google за ${u.month}`} value={u.total.toLocaleString('ru-RU')} hint={`предел ${data.googleMonthlyCap.toLocaleString('ru-RU')}`} />
         <Stat label="Оценка счёта Google за месяц" value={usd(u.cost)} hint="сверх бесплатных лимитов каждого SKU" />
       </div>
 
       <Card title="Какие карты использовать">
         <div className="provider-switch">
-          {(['yandex', 'google'] as const).map((p) => (
+          {(['yandex', 'google', 'osm'] as const).map((p) => (
             <button key={p} disabled={!isAdmin || busy} className={data.provider === p ? 'active' : 'ghost'} onClick={() => data.provider !== p && switchTo(p)}>
-              <b>{p === 'yandex' ? 'Яндекс Карты' : 'Google Maps'}</b>
-              <span>{p === 'yandex'
-                ? 'Лучшие адреса и пробки в Узбекистане. Для рабочего такси нужна коммерческая лицензия.'
-                : 'Карта в приложениях бесплатна, маршруты и поиск адресов — по факту, с бесплатным лимитом.'}</span>
+              <b>{({ yandex: 'Яндекс Карты', google: 'Google Maps', osm: 'OpenStreetMap' })[p]}</b>
+              <span>{({
+                yandex: 'Лучшие адреса и пробки в Узбекистане. Для рабочего такси нужна коммерческая лицензия.',
+                google: 'Карта в приложениях бесплатна, маршруты и поиск адресов — по факту, с бесплатным лимитом.',
+                osm: 'Бесплатно и без ключей: карта, адреса и маршруты. Без пробок; подходит для старта и небольшого парка.',
+              })[p]}</span>
               {data.provider === p && <em>включено</em>}
             </button>
           ))}

@@ -31,7 +31,7 @@ class RouteDto {
   @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
 }
 class MapsSettingsDto {
-  @IsOptional() @IsIn(['yandex', 'google']) provider?: 'yandex' | 'google';
+  @IsOptional() @IsIn(['yandex', 'google', 'osm']) provider?: 'yandex' | 'google' | 'osm';
   @IsOptional() @IsString() @MaxLength(100) yandexJsKey?: string;
   @IsOptional() @IsString() @MaxLength(100) googleJsKey?: string;
   @IsOptional() @IsString() @MaxLength(100) googleServerKey?: string; // '' — удалить
@@ -169,30 +169,82 @@ export class GoogleGeoService {
     return { address: String(g.formatted_address).replace(/, Узбекистан$/, ''), lat: g.geometry.location.lat, lng: g.geometry.location.lng };
   }
 
-  /** Резервный поиск адреса через OpenStreetMap (Nominatim): без ключа, когда геокодер Яндекса отказал или не нашёл. */
-  async osm(q: string, userId?: string) {
-    if (userId) {
-      const k = `geo:osm:${userId}:${Math.floor(Date.now() / 60_000)}`;
-      const n = await this.redis.incr(k);
-      if (n === 1) await this.redis.expire(k, 120);
-      if (n > 30) throw new HttpException('Слишком много запросов к поиску адресов, подождите минуту', HttpStatus.TOO_MANY_REQUESTS);
-    }
-    const base = process.env.OSM_API_BASE ?? 'https://nominatim.openstreetmap.org';
-    const search = async (text: string, bounded: boolean) => {
-      const u = `${base}/search?format=jsonv2&limit=1&accept-language=ru&countrycodes=uz&q=${encodeURIComponent(text)}`
-        + `&viewbox=${BOX.sw[1]},${BOX.ne[0]},${BOX.ne[1]},${BOX.sw[0]}${bounded ? '&bounded=1' : ''}`;
-      const res = await fetch(u, { headers: { 'User-Agent': 'TaxiPark-dispatcher/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-      if (!res.ok) throw new HttpException(`Сервис адресов OpenStreetMap ответил ошибкой ${res.status}`, HttpStatus.BAD_GATEWAY);
-      const [r] = (await res.json()) as any[];
-      return r ? { address: String(r.display_name).split(', ').slice(0, 3).join(', '), lat: Number(r.lat), lng: Number(r.lon) } : null;
-    };
+  // ---------- OpenStreetMap: бесплатно и без ключа (Nominatim — адреса, OSRM — маршруты).
+  // Публичные серверы OSM рассчитаны на умеренную нагрузку: при росте парка поднимите свои (OSM_API_BASE, OSRM_API_BASE).
+  private async osmLimit(userId?: string) {
+    if (!userId) return;
+    const k = `geo:osm:${userId}:${Math.floor(Date.now() / 60_000)}`;
+    const n = await this.redis.incr(k);
+    if (n === 1) await this.redis.expire(k, 120);
+    if (n > 60) throw new HttpException('Слишком много запросов к поиску адресов, подождите минуту', HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  private async osmGet(url: string): Promise<any> {
     try {
-      // сначала внутри Бухарской области, затем по всему Узбекистану
-      return (await search(q, true)) ?? (await search(q, false));
+      const res = await fetch(url, { headers: { 'User-Agent': 'TaxiPark/1.0 (taxi dispatcher)', Accept: 'application/json', 'Accept-Language': 'ru' },
+        signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new HttpException(`Сервис карт OpenStreetMap ответил ошибкой ${res.status}`, HttpStatus.BAD_GATEWAY);
+      return await res.json();
     } catch (e) {
       if (e instanceof HttpException) throw e;
-      throw new HttpException('Сервис адресов OpenStreetMap недоступен (нет интернета на сервере?)', HttpStatus.BAD_GATEWAY);
+      throw new HttpException('Сервис карт OpenStreetMap недоступен (нет интернета на сервере?)', HttpStatus.BAD_GATEWAY);
     }
+  }
+
+  private nominatim(path: string) { return `${process.env.OSM_API_BASE ?? 'https://nominatim.openstreetmap.org'}${path}`; }
+
+  /** «улица, дом, махалля» из ответа Nominatim вместо длинной строки со страной и индексом. */
+  private osmTitle(r: any) {
+    const a = r.address ?? {};
+    const street = [a.road ?? a.pedestrian ?? a.neighbourhood ?? a.suburb, a.house_number].filter(Boolean).join(', ');
+    const title = r.name || street || String(r.display_name).split(', ')[0];
+    const place = a.city ?? a.town ?? a.village ?? a.county ?? '';
+    return { title, subtitle: [street !== title ? street : '', place].filter(Boolean).join(', ') || null };
+  }
+
+  private async osmSearch(q: string, limit: number) {
+    const box = `&viewbox=${BOX.sw[1]},${BOX.ne[0]},${BOX.ne[1]},${BOX.sw[0]}`;
+    const url = (bounded: boolean) => this.nominatim(`/search?format=jsonv2&addressdetails=1&limit=${limit}&countrycodes=uz&q=${encodeURIComponent(q)}${box}${bounded ? '&bounded=1' : ''}`);
+    let list: any[] = await this.osmGet(url(true));          // сначала Бухарская область
+    if (!list.length) list = await this.osmGet(url(false));  // затем весь Узбекистан
+    return list.map((r) => ({ ...this.osmTitle(r), lat: Number(r.lat), lng: Number(r.lon) }));
+  }
+
+  /** Адрес → точка (панель: резерв, когда геокодер Яндекса отказал, и основной поиск в режиме OSM). */
+  async osm(q: string, userId?: string) {
+    await this.osmLimit(userId);
+    const [r] = await this.osmSearch(q, 1);
+    return r ? { address: [r.title, r.subtitle].filter(Boolean).join(', '), lat: r.lat, lng: r.lng } : null;
+  }
+
+  /** Подсказки адресов для приложений в режиме OSM. */
+  async osmSuggest(q: string, userId?: string) {
+    if (q.trim().length < 3) return [];
+    await this.osmLimit(userId);
+    return this.osmSearch(q, 6);
+  }
+
+  /** Точка → адрес. */
+  async osmReverse(lat: number, lng: number, userId?: string) {
+    await this.osmLimit(userId);
+    const r = await this.osmGet(this.nominatim(`/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`));
+    if (!r || r.error) return { address: null };
+    const t = this.osmTitle(r);
+    return { address: t.title };
+  }
+
+  /** Автомобильный маршрут через OSRM. */
+  async osmRoute(points: { lat: number; lng: number }[], userId?: string) {
+    await this.osmLimit(userId);
+    const base = process.env.OSRM_API_BASE ?? 'https://router.project-osrm.org';
+    const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
+    const r = await this.osmGet(`${base}/route/v1/driving/${coords}?overview=full&geometries=geojson`);
+    const route = r?.routes?.[0];
+    if (!route) return null;
+    return {
+      points: route.geometry.coordinates.map(([lng, lat]: number[]) => ({ lat, lng })),
+      distanceM: Math.round(route.distance), durationS: Math.round(route.duration),
+    };
   }
 
   /** Точка → адрес (центр карты при выборе точки подачи). */
@@ -263,6 +315,19 @@ export class MapsController {
     if (q.trim().length < 3) throw new BadRequestException('Введите адрес');
     return this.g.osm(q.slice(0, 200), u.sub);
   }
+
+  @Get('geo/osm/suggest') @Auth()
+  osmSuggest(@CurrentUser() u: JwtUser, @Query('q') q = '') { return this.g.osmSuggest(q.slice(0, 120), u.sub); }
+
+  @Get('geo/osm/reverse') @Auth()
+  osmReverse(@CurrentUser() u: JwtUser, @Query('lat') lat: string, @Query('lng') lng: string) {
+    const la = Number(lat), lo = Number(lng);
+    if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) throw new BadRequestException('Неверные координаты');
+    return this.g.osmReverse(la, lo, u.sub);
+  }
+
+  @Post('geo/osm/route') @Auth()
+  osmRoute(@CurrentUser() u: JwtUser, @Body() dto: RouteDto) { return this.g.osmRoute(dto.points, u.sub); }
 
   @Get('geo/reverse') @Auth()
   reverse(@CurrentUser() u: JwtUser, @Query('lat') lat: string, @Query('lng') lng: string) {

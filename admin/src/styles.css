@@ -98,7 +98,7 @@ textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--line); b
 .steps-list { padding-left: 18px; line-height: 1.5; } .steps-list li { margin-bottom: 6px; }
 tr.muted td { opacity: .6; }
 /* Карты */
-.provider-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+.provider-switch { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 8px; }
 .provider-switch button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 14px 16px; border: 2px solid var(--line); border-radius: 14px; height: auto; position: relative; }
 .provider-switch button.active { border-color: var(--accent); background: #fffbe6; color: inherit; }
 .provider-switch button span { font-weight: 400; font-size: 13px; color: #666; }

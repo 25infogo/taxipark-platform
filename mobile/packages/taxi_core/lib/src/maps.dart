@@ -8,11 +8,14 @@
 // геокодер и маршруты — через сервер TaxiPark (серверный ключ не хранится в приложении, расход учитывается).
 // Приложение переключается на Google, только если собрано с --dart-define=GOOGLE_MAPS=1 (в сборке есть ключ SDK);
 // иначе остаётся на Яндексе даже при включённом Google в панели.
+// OpenStreetMap: карта — плитки OSM (flutter_map), адреса и маршруты — через сервер TaxiPark (Nominatim/OSRM). Ключи не нужны.
 import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' as o;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
+import 'package:latlong2/latlong.dart' as ll;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yandex_mapkit/yandex_mapkit.dart' as y;
 
@@ -20,13 +23,14 @@ import 'api.dart';
 import 'config.dart';
 import 'models.dart';
 
-enum MapProviderKind { yandex, google }
+enum MapProviderKind { yandex, google, osm }
 
 /// Какие карты использовать. Загружается до runApp: MapProviderConfig.load(api).
 class MapProviderConfig {
   static MapProviderKind current = MapProviderKind.yandex;
   static const googleBuilt = bool.fromEnvironment('GOOGLE_MAPS');
   static bool get isGoogle => current == MapProviderKind.google;
+  static bool get isOsm => current == MapProviderKind.osm;
 
   static Future<void> load(Api api) async {
     final prefs = await SharedPreferences.getInstance();
@@ -36,7 +40,9 @@ class MapProviderConfig {
       name = r['provider'] ?? 'yandex';
       await prefs.setString('map_provider', name);
     } catch (_) {/* нет сети — последний известный выбор */}
-    current = name == 'google' && googleBuilt ? MapProviderKind.google : MapProviderKind.yandex;
+    current = name == 'osm'
+        ? MapProviderKind.osm
+        : name == 'google' && googleBuilt ? MapProviderKind.google : MapProviderKind.yandex;
     MapService.api = api;
   }
 }
@@ -166,9 +172,11 @@ class TaxiMap extends StatelessWidget {
   const TaxiMap({super.key, required this.items, required this.onCreated, this.onCameraChanged, this.nightMode = false});
 
   @override
-  Widget build(BuildContext context) => MapProviderConfig.isGoogle
-      ? _GoogleTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
-      : _yandex();
+  Widget build(BuildContext context) => MapProviderConfig.isOsm
+      ? _OsmTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
+      : MapProviderConfig.isGoogle
+          ? _GoogleTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
+          : _yandex();
 
   Widget _yandex() => y.YandexMap(
         nightModeEnabled: nightMode,
@@ -205,6 +213,101 @@ class TaxiMap extends StatelessWidget {
             outlineWidth: 1.5,
           ),
       }) as y.MapObject; // ветки — разные MapObject<T>, общий тип Dart выводит как Object
+}
+
+// ---------------------------------------------------------------- OpenStreetMap (flutter_map)
+class _OsmCtl implements TaxiMapController {
+  final o.MapController c;
+  _OsmCtl(this.c);
+  @override
+  Future<void> moveTo(double lat, double lng, {double zoom = 16, bool animate = true}) async => c.move(ll.LatLng(lat, lng), zoom);
+  @override
+  Future<void> fit(List<MapPoint> pts) async {
+    if (pts.isEmpty) return;
+    if (pts.length == 1) return moveTo(pts.first.lat, pts.first.lng);
+    final b = _bounds(pts);
+    c.fitCamera(o.CameraFit.bounds(
+      bounds: o.LatLngBounds(ll.LatLng(b.minLat, b.minLng), ll.LatLng(b.maxLat, b.maxLng)),
+      padding: const EdgeInsets.fromLTRB(60, 80, 60, 300), // снизу — шторка с формой заказа
+    ));
+  }
+}
+
+class _OsmTaxiMap extends StatefulWidget {
+  final List<MapItem> items;
+  final void Function(TaxiMapController c) onCreated;
+  final CameraChanged? onCameraChanged;
+  final bool nightMode;
+  const _OsmTaxiMap({required this.items, required this.onCreated, this.onCameraChanged, this.nightMode = false});
+  @override
+  State<_OsmTaxiMap> createState() => _OsmTaxiMapState();
+}
+
+class _OsmTaxiMapState extends State<_OsmTaxiMap> {
+  final _c = o.MapController();
+
+  static bool _byUser(o.MapEvent e) =>
+      e.source != o.MapEventSource.mapController && e.source != o.MapEventSource.fitCamera && e.source != o.MapEventSource.nonRotatedSizeChange;
+
+  void _onEvent(o.MapEvent e) {
+    final cb = widget.onCameraChanged;
+    if (cb == null) return;
+    final t = e.camera.center;
+    final finished = e is o.MapEventMoveEnd || e is o.MapEventFlingAnimationEnd || e is o.MapEventFlingAnimationNotStarted ||
+        e is o.MapEventDoubleTapZoomEnd || e is o.MapEventRotateEnd || e is o.MapEventScrollWheelZoom ||
+        (e is o.MapEventMove && !_byUser(e)); // программный сдвиг камеры — мгновенный
+    cb(t.latitude, t.longitude, finished, _byUser(e));
+  }
+
+  o.Marker _marker(MapItem i) => switch (i) {
+        MapPin p => o.Marker(
+            point: ll.LatLng(p.lat, p.lng),
+            width: 56 * p.scale, height: 75 * p.scale,
+            alignment: Alignment.topCenter, // низ значка — в точке
+            child: Image.asset(p.asset, fit: BoxFit.contain),
+          ),
+        MapCar c => o.Marker(
+            point: ll.LatLng(c.lat, c.lng),
+            width: 22, height: 40,
+            child: Transform.rotate(angle: c.heading * pi / 180, child: Image.asset(c.asset, fit: BoxFit.contain)),
+          ),
+        MapLine _ => throw StateError('линия — не маркер'),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = widget.items.whereType<MapLine>().toList();
+    final marks = widget.items.where((i) => i is! MapLine).map(_marker).toList();
+    return o.FlutterMap(
+      mapController: _c,
+      options: o.MapOptions(
+        initialCenter: ll.LatLng(AppConfig.defaultLat, AppConfig.defaultLng),
+        initialZoom: 13,
+        minZoom: 4, maxZoom: 19,
+        interactionOptions: const o.InteractionOptions(flags: o.InteractiveFlag.all & ~o.InteractiveFlag.rotate),
+        onMapReady: () => widget.onCreated(_OsmCtl(_c)),
+        onMapEvent: _onEvent,
+      ),
+      children: [
+        o.TileLayer(
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          userAgentPackageName: 'uz.taxipark.app', // политика OSM: запросы плиток подписываются приложением
+          maxZoom: 19,
+          tileBuilder: widget.nightMode ? o.darkModeTileBuilder : null,
+        ),
+        if (lines.isNotEmpty)
+          o.PolylineLayer(polylines: [
+            for (final l in lines)
+              o.Polyline(
+                points: l.points.map((p) => ll.LatLng(p.lat, p.lng)).toList(),
+                color: l.color, strokeWidth: 4.5, borderColor: Colors.white, borderStrokeWidth: 1.5,
+              ),
+          ]),
+        o.MarkerLayer(markers: marks),
+        const o.SimpleAttributionWidget(source: Text('OpenStreetMap')),
+      ],
+    );
+  }
 }
 
 class _GoogleTaxiMap extends StatefulWidget {
@@ -315,6 +418,13 @@ class MapService {
 
   /// Обратное геокодирование: адрес по точке центра карты.
   static Future<String?> addressAt(double lat, double lng) async {
+    if (MapProviderConfig.isOsm) {
+      try {
+        return (await api!.get('/geo/osm/reverse', {'lat': lat, 'lng': lng}))['address'];
+      } catch (_) {
+        return null;
+      }
+    }
     if (MapProviderConfig.isGoogle) {
       try {
         return (await api!.get('/geo/reverse', {'lat': lat, 'lng': lng}))['address'];
@@ -338,6 +448,17 @@ class MapService {
   /// Подсказки при вводе адреса (в пределах области).
   static Future<List<AddressSuggestion>> suggest(String text, {MapPoint? user}) async {
     if (text.trim().length < 2) return [];
+    if (MapProviderConfig.isOsm) {
+      try {
+        final r = await api!.get('/geo/osm/suggest', {'q': text});
+        return (r as List)
+            .map((i) => AddressSuggestion(i['title'] ?? '', i['subtitle'], i['title'] ?? '',
+                MapPoint((i['lat'] as num).toDouble(), (i['lng'] as num).toDouble())))
+            .toList();
+      } catch (_) {
+        return [];
+      }
+    }
     if (MapProviderConfig.isGoogle) {
       try {
         _session ??= _newSession();
@@ -401,9 +522,9 @@ class MapService {
   /// Автомобильный маршрут: геометрия, длина, время.
   static Future<RouteInfo?> drivingRoute(List<MapPoint> waypoints) async {
     if (waypoints.length < 2) return null;
-    if (MapProviderConfig.isGoogle) {
+    if (MapProviderConfig.isGoogle || MapProviderConfig.isOsm) {
       try {
-        final r = await api!.post('/geo/route', {'points': waypoints.map((p) => {'lat': p.lat, 'lng': p.lng}).toList()});
+        final r = await api!.post(MapProviderConfig.isOsm ? '/geo/osm/route' : '/geo/route', {'points': waypoints.map((p) => {'lat': p.lat, 'lng': p.lng}).toList()});
         if (r == null) return null;
         return RouteInfo(
           (r['points'] as List).map((p) => MapPoint((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble())).toList(),

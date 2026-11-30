@@ -1,11 +1,11 @@
-// Единый слой карт админ-панели: Яндекс (JS API 2.1) или Google (Maps JavaScript API).
+// Единый слой карт админ-панели: Яндекс (JS API 2.1), Google (Maps JavaScript API) или OpenStreetMap (Leaflet, без ключа).
 // Провайдер и ключи берутся с сервера (/api/maps/config) — переключатель в разделе «Карты», пересборка не нужна.
 // Страницы работают только с интерфейсом PanelMap; при смене провайдера достаточно перезагрузить страницу.
 import { api } from './api';
 
 export type LL = [number, number]; // [lat, lng]
 export type MarkerKind = 'free' | 'busy' | 'search' | 'nodrivers' | 'A' | 'B' | 'stop';
-export interface MapsConfig { provider: 'yandex' | 'google'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number } }
+export interface MapsConfig { provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number } }
 
 export interface PanelMap {
   marker(id: string, p: LL, kind: MarkerKind, hint?: string): void;
@@ -38,6 +38,12 @@ export function loadMaps(): Promise<MapsConfig | null> {
   return (loadPromise ??= (async () => {
     const c = await mapsConfig();
     const w = window as any;
+    if (c.provider === 'osm') {
+      // Leaflet загружается только в режиме OSM — в остальных случаях не утяжеляет панель
+      const [L] = await Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]);
+      w.L = (L as any).default ?? L;
+      return c;
+    }
     if (c.provider === 'google') {
       if (!c.googleJsKey) return null;
       await script(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(c.googleJsKey)}&language=ru&region=UZ&v=weekly`);
@@ -54,6 +60,7 @@ export async function createMap(el: HTMLElement, center: LL | null, zoom = 13): 
   const c = await loadMaps();
   if (!c) return null;
   const at: LL = center ?? [c.center.lat, c.center.lng];
+  if (c.provider === 'osm') return osmMap(el, at, zoom);
   if (c.provider === 'google') { api('/maps/config', { query: { load: 1 } }).catch(() => null); return googleMap(el, at, zoom); }
   return yandexMap(el, at, zoom);
 }
@@ -62,6 +69,11 @@ export async function createMap(el: HTMLElement, center: LL | null, zoom = 13): 
 export async function geocode(text: string): Promise<{ address: string; lat: number; lng: number }> {
   const c = await loadMaps();
   if (!c) throw new Error('Карты не настроены: раздел «Карты» → ключ');
+  if (c.provider === 'osm') {
+    const r = await api<any>('/geo/osm', { query: { q: text } });
+    if (!r) throw new Error(`Адрес не найден: «${text}». Напишите полнее, например «Бухара, махалля Тинчлик» или «Бухара, ул. Джамбула»`);
+    return r;
+  }
   if (c.provider === 'google') {
     const r = await api<any>('/geo/geocode', { query: { q: text } });
     if (!r) throw new Error(`Адрес не найден: ${text}`);
@@ -189,6 +201,67 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
     },
     center(p, z) { map.setCenter(ll(p)); if (z) map.setZoom(z); },
     destroy() { for (const o of objs.values()) o.setMap?.(null); objs.clear(); el.innerHTML = ''; },
+  };
+}
+
+// ---------------- OpenStreetMap (Leaflet): бесплатно, без ключа
+function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
+  const L = (window as any).L;
+  const map = L.map(el, { zoomControl: true, doubleClickZoom: true }).setView(center, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+  }).addTo(map);
+  const objs = new Map<string, any>();
+  const put = (id: string, o: any) => { objs.get(id)?.remove(); objs.set(id, o.addTo(map)); };
+  const icon = (kind: MarkerKind) => {
+    const c = G_COLOR[kind];
+    const html = kind === 'A' || kind === 'B'
+      ? `<div style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${c};border:2px solid #21201F;display:flex;align-items:center;justify-content:center"><b style="transform:rotate(45deg);color:${kind === 'B' ? '#FFD400' : '#21201F'};font:700 13px sans-serif">${kind === 'A' ? 'А' : 'Б'}</b></div>`
+      : `<div style="width:16px;height:16px;border-radius:50%;background:${c};border:2px solid #fff;box-shadow:0 0 0 1px #0003"></div>`;
+    const big = kind === 'A' || kind === 'B';
+    return L.divIcon({ html, className: '', iconSize: big ? [26, 26] : [16, 16], iconAnchor: big ? [3, 26] : [8, 8] });
+  };
+  return {
+    marker(id, p, kind, hint) {
+      const cur = objs.get(id);
+      if (cur?.__kind === kind) { cur.setLatLng(p); return; }
+      const m = L.marker(p, { icon: icon(kind), title: hint ?? '' });
+      if (hint) m.bindTooltip(hint);
+      m.__kind = kind; put(id, m);
+    },
+    remove(id) { objs.get(id)?.remove(); objs.delete(id); },
+    clear(prefix = '') { for (const id of [...objs.keys()]) if (id.startsWith(prefix)) this.remove(id); },
+    polyline(id, pts, color = '#21201f') { put(id, L.polyline(pts, { color, weight: 4 })); },
+    polygon(id, pts, o) {
+      const fill = o.fill.slice(0, 7), alpha = o.fill.length === 9 ? parseInt(o.fill.slice(7), 16) / 255 : 0.3;
+      const poly = L.polygon(pts, { fillColor: fill, fillOpacity: alpha, color: o.stroke, weight: 2 });
+      if (o.hint) poly.bindTooltip(o.hint, { sticky: true });
+      put(id, poly);
+    },
+    draw() {
+      const path: LL[] = [];
+      const poly = L.polygon([], { color: '#2563eb', fillOpacity: 0.25, weight: 3, interactive: false }).addTo(map);
+      map.doubleClickZoom.disable(); el.style.cursor = 'crosshair';
+      const onClick = (e: any) => { path.push([e.latlng.lat, e.latlng.lng]); poly.setLatLngs(path); };
+      const stop = () => { map.off('click', onClick); map.off('dblclick', stop); map.doubleClickZoom.enable(); el.style.cursor = ''; };
+      map.on('click', onClick); map.on('dblclick', stop);
+      return {
+        finish() { stop(); poly.remove(); return path.slice(); },
+        cancel() { stop(); poly.remove(); },
+      };
+    },
+    fit(pts) {
+      if (!pts.length) return;
+      if (pts.length === 1) { map.setView(pts[0], 15); return; }
+      map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] });
+    },
+    onClick(cb) {
+      const h = (e: any) => cb([e.latlng.lat, e.latlng.lng]);
+      map.on('click', h);
+      return () => map.off('click', h);
+    },
+    center(p, z) { map.setView(p, z ?? map.getZoom()); },
+    destroy() { map.remove(); objs.clear(); },
   };
 }
 
