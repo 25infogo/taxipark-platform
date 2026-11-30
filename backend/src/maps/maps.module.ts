@@ -169,6 +169,32 @@ export class GoogleGeoService {
     return { address: String(g.formatted_address).replace(/, Узбекистан$/, ''), lat: g.geometry.location.lat, lng: g.geometry.location.lng };
   }
 
+  /** Резервный поиск адреса через OpenStreetMap (Nominatim): без ключа, когда геокодер Яндекса отказал или не нашёл. */
+  async osm(q: string, userId?: string) {
+    if (userId) {
+      const k = `geo:osm:${userId}:${Math.floor(Date.now() / 60_000)}`;
+      const n = await this.redis.incr(k);
+      if (n === 1) await this.redis.expire(k, 120);
+      if (n > 30) throw new HttpException('Слишком много запросов к поиску адресов, подождите минуту', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const base = process.env.OSM_API_BASE ?? 'https://nominatim.openstreetmap.org';
+    const search = async (text: string, bounded: boolean) => {
+      const u = `${base}/search?format=jsonv2&limit=1&accept-language=ru&countrycodes=uz&q=${encodeURIComponent(text)}`
+        + `&viewbox=${BOX.sw[1]},${BOX.ne[0]},${BOX.ne[1]},${BOX.sw[0]}${bounded ? '&bounded=1' : ''}`;
+      const res = await fetch(u, { headers: { 'User-Agent': 'TaxiPark-dispatcher/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new HttpException(`Сервис адресов OpenStreetMap ответил ошибкой ${res.status}`, HttpStatus.BAD_GATEWAY);
+      const [r] = (await res.json()) as any[];
+      return r ? { address: String(r.display_name).split(', ').slice(0, 3).join(', '), lat: Number(r.lat), lng: Number(r.lon) } : null;
+    };
+    try {
+      // сначала внутри Бухарской области, затем по всему Узбекистану
+      return (await search(q, true)) ?? (await search(q, false));
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      throw new HttpException('Сервис адресов OpenStreetMap недоступен (нет интернета на сервере?)', HttpStatus.BAD_GATEWAY);
+    }
+  }
+
   /** Точка → адрес (центр карты при выборе точки подачи). */
   async reverse(lat: number, lng: number, userId?: string) {
     await this.guard(userId);
@@ -230,6 +256,12 @@ export class MapsController {
   geocode(@CurrentUser() u: JwtUser, @Query('q') q = '') {
     if (q.trim().length < 3) throw new BadRequestException('Введите адрес');
     return this.g.geocode(q.slice(0, 200), u.sub);
+  }
+
+  @Get('geo/osm') @Auth()
+  osm(@CurrentUser() u: JwtUser, @Query('q') q = '') {
+    if (q.trim().length < 3) throw new BadRequestException('Введите адрес');
+    return this.g.osm(q.slice(0, 200), u.sub);
   }
 
   @Get('geo/reverse') @Auth()

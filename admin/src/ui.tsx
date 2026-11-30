@@ -1,6 +1,7 @@
 // Небольшой набор UI-компонентов без внешних зависимостей.
 import { ReactNode, useEffect, useState, useCallback } from 'react';
 import { STATUS } from './api';
+import { errorText } from './maps';
 
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
@@ -70,6 +71,6 @@ export function useToast() {
   return {
     node,
     ok: (text: string) => setMsg({ text }),
-    err: (e: unknown) => setMsg({ text: e instanceof Error ? e.message : String(e), error: true }),
+    err: (e: unknown) => setMsg({ text: errorText(e), error: true }),
   };
 }

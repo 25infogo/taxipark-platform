@@ -68,11 +68,25 @@ export async function geocode(text: string): Promise<{ address: string; lat: num
     return r;
   }
   const ym = (window as any).ymaps;
-  const res = await ym.geocode(text, { results: 1, boundedBy: [[39.4, 63.8], [40.2, 65.2]], strictBounds: false });
-  const obj = res.geoObjects.get(0);
-  if (!obj) throw new Error(`Адрес не найден: ${text}`);
-  const [lat, lng] = obj.geometry.getCoordinates();
-  return { address: obj.getAddressLine().replace(/^Узбекистан, /, ''), lat, lng };
+  let yandexError = '';
+  try {
+    const res = await ym.geocode(text, { results: 1, boundedBy: [[39.4, 63.8], [40.2, 65.2]], strictBounds: false });
+    const obj = res.geoObjects.get(0);
+    if (obj) {
+      const [lat, lng] = obj.geometry.getCoordinates();
+      return { address: obj.getAddressLine().replace(/^Узбекистан, /, ''), lat, lng };
+    }
+  } catch (e) {
+    // Яндекс отклоняет промис объектом, а не Error: чаще всего ключ без доступа к «HTTP Геокодеру»
+    yandexError = errorText(e);
+    console.warn('Яндекс геокодер:', e);
+  }
+  // резерв: OpenStreetMap через сервер (без ключа)
+  const r = await api<any>('/geo/osm', { query: { q: text } }).catch(() => null);
+  if (r) return r;
+  throw new Error(yandexError
+    ? `Яндекс не дал найти адрес (${yandexError}). Проверьте, что в разделе «Карты» указан ключ «JavaScript API и HTTP Геокодер», а не MapKit`
+    : `Адрес не найден: «${text}». Напишите полнее, например «Бухара, махалля Тинчлик» или «Бухара, ул. Джамбула»`);
 }
 
 // ---------------- Яндекс
@@ -176,4 +190,14 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
     center(p, z) { map.setCenter(ll(p)); if (z) map.setZoom(z); },
     destroy() { for (const o of objs.values()) o.setMap?.(null); objs.clear(); el.innerHTML = ''; },
   };
+}
+
+/** Понятный текст из любой ошибки: Error, ответ Яндекса ({message}), строка или произвольный объект. */
+export function errorText(e: any): string {
+  if (!e) return 'неизвестная ошибка';
+  if (typeof e === 'string') return e;
+  if (e instanceof Error) return e.message;
+  const m = e.message ?? e.error?.message ?? e.statusText ?? e.status;
+  if (m) return String(m);
+  try { return JSON.stringify(e).slice(0, 200); } catch { return 'неизвестная ошибка'; }
 }
