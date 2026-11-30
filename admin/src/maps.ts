@@ -208,6 +208,7 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
 function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const L = (window as any).L;
   const map = L.map(el, { zoomControl: true, doubleClickZoom: true }).setView(center, zoom);
+  map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank">Leaflet</a>');
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
   }).addTo(map);
