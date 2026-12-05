@@ -10,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:taxi_core/taxi_core.dart';
 
 Future<void> loadRealFonts() async {
-  debugDisableShadows = false; // в тестах тени по умолчанию рисуются чёрной рамкой
   final root = Platform.environment['FLUTTER_ROOT'] ?? '';
   final dir = Directory('$root/bin/cache/artifacts/material_fonts');
   if (!dir.existsSync()) return;
@@ -28,6 +27,7 @@ Future<void> loadRealFonts() async {
 void phone(WidgetTester tester) {
   tester.view.physicalSize = const Size(1170, 2532);
   tester.view.devicePixelRatio = 3;
+  debugDisableShadows = false; // в тестах тени по умолчанию рисуются чёрной рамкой; вернуть в конце съёмки
   addTearDown(tester.view.reset);
 }
 

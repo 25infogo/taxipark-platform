@@ -47,6 +47,7 @@ Future<void> shot(WidgetTester tester, ClientState s, String name, {void Functio
   for (var i = 0; i < 6; i++) { await tester.pump(const Duration(milliseconds: 200)); }
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
   await tester.pumpWidget(const SizedBox());
+  debugDisableShadows = true;
 }
 
 void main() {
