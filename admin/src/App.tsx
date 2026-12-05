@@ -15,6 +15,7 @@ import Licenses from './pages/Licenses';
 import SmsGateway from './pages/SmsGateway';
 import Maps from './pages/Maps';
 import { AuditLog, Security } from './pages/Security';
+import Places from './pages/Places';
 import UpdatesButton from './UpdatesButton';
 
 const PAGES = [
@@ -36,6 +37,7 @@ const PAGES = [
   { id: 'telegram', label: 'Telegram-бот', el: <TelegramBot /> },
   { id: 'sms', label: 'SMS-шлюз', el: <SmsGateway /> },
   { id: 'maps', label: 'Карты', el: <Maps /> },
+  { id: 'places', label: 'Справочник мест', el: <Places /> },
   { id: 'settings', label: 'Настройки', el: <Settings />, admin: true },
   { id: 'security', label: 'Безопасность', el: <Security /> },
   { id: 'audit', label: 'Журнал аудита', el: <AuditLog />, admin: true },

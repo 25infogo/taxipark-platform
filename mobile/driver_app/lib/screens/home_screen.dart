@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -109,6 +110,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             o != null ? _ActiveOrderPanel(order: o) : _LinePanel(online: s.online),
           ]),
         ),
+        // SuperTaxi: подсказка следующего манёвра по маршруту (свой OSRM) — во встроенной карте
+        if (o != null && s.position != null && _nextStep(s) != null)
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 64,
+            left: 12,
+            right: 12,
+            child: _ManeuverBanner(step: _nextStep(s)!, distanceM: _distM(s.position!.latitude, s.position!.longitude, _nextStep(s)!.at)),
+          ),
         if (s.offer != null) Positioned.fill(child: OfferOverlay(offer: s.offer!)),
       ]),
     );
@@ -131,9 +140,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         ? (o.toLat != null ? toPoint(o.toLat!, o.toLng!) : null)
         : toPoint(o.fromLat, o.fromLng);
     if (target == null) return;
-    MapService.drivingRoute([me, target]).then((r) {
+    MapService.drivingRoute([me, target], steps: true).then((r) {
       if (mounted) setState(() => _route = r);
     });
+  }
+
+  /// Следующий манёвр: первый после старта; уже пройденный (ближе 25 м) — пропускается.
+  RouteStep? _nextStep(DriverState s) {
+    final steps = _route?.steps ?? const <RouteStep>[];
+    if (steps.length < 2 || s.position == null) return null;
+    for (final st in steps.skip(1)) {
+      if (_distM(s.position!.latitude, s.position!.longitude, st.at) > 25 || st.type == 'arrive') return st;
+    }
+    return null;
+  }
+
+  static int _distM(double lat, double lng, MapPoint p) {
+    const r = 6371000.0;
+    final dLat = (p.lat - lat) * math.pi / 180, dLng = (p.lng - lng) * math.pi / 180;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat * math.pi / 180) * math.cos(p.lat * math.pi / 180) * math.sin(dLng / 2) * math.sin(dLng / 2);
+    return (2 * r * math.asin(math.sqrt(a))).round();
   }
 
   bool _summaryShown = false;
@@ -425,5 +452,34 @@ class _Round extends StatelessWidget {
         elevation: 3,
         child: InkWell(customBorder: const CircleBorder(), onTap: onTap,
             child: Padding(padding: const EdgeInsets.all(12), child: Icon(icon))),
+      );
+}
+
+/// Плашка «через 300 м — направо на Мустакиллик».
+class _ManeuverBanner extends StatelessWidget {
+  final RouteStep step;
+  final int distanceM;
+  const _ManeuverBanner({required this.step, required this.distanceM});
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: AppColors.ink,
+        borderRadius: BorderRadius.circular(14),
+        elevation: 4,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(children: [
+            Icon(step.icon, color: Colors.white, size: 34),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(t('Через {m} м', {'m': distanceM >= 1000 ? (distanceM / 100).round() * 100 : (distanceM / 10).round() * 10}),
+                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                Text(step.label, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+          ]),
+        ),
       );
 }

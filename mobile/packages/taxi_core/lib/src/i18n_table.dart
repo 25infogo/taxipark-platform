@@ -3,6 +3,20 @@
 // ignore_for_file: lines_longer_than_80_chars
 
 const Map<String, String> kUz = {
+  // SuperTaxi: подсказки манёвров водителю
+  'Налево': 'Chapga',
+  'Направо': 'O‘ngga',
+  'Плавно налево': 'Sekin chapga',
+  'Плавно направо': 'Sekin o‘ngga',
+  'Резко налево': 'Keskin chapga',
+  'Резко направо': 'Keskin o‘ngga',
+  'Разворот': 'Orqaga burilish',
+  'Прямо': 'To‘g‘riga',
+  'Вы на месте': 'Manzilga yetdingiz',
+  'Круговое движение, {n}-й съезд': 'Aylana harakat, {n}-chiqish',
+  'Круговое движение': 'Aylana harakat',
+  'Начните движение': 'Harakatni boshlang',
+  'Через {m} м': '{m} m dan so‘ng',
   // «TaxiPark Маршрут»: межгород и линии
   'Постоянный маршрут с остановками внутри города. Только машины на 7 и больше пассажирских мест': 'Shahar ichida bekatlari bo‘lgan doimiy yo‘nalish. Faqat 7 va undan ortiq yo‘lovchi o‘rindiqli mashinalar',
   'Городская линия — только для машин на 7 и больше мест. Уберите «Городская линия» или укажите верное число мест': 'Shahar liniyasi — faqat 7 va undan ortiq o‘rindiqli mashinalar uchun. «Shahar liniyasi»ni olib tashlang yoki to‘g‘ri o‘rindiqlar sonini kiriting',
@@ -572,6 +586,20 @@ const Map<String, String> kUz = {
 };
 
 const Map<String, String> kEn = {
+  // SuperTaxi: подсказки манёвров водителю
+  'Налево': 'Turn left',
+  'Направо': 'Turn right',
+  'Плавно налево': 'Bear left',
+  'Плавно направо': 'Bear right',
+  'Резко налево': 'Sharp left',
+  'Резко направо': 'Sharp right',
+  'Разворот': 'U-turn',
+  'Прямо': 'Continue straight',
+  'Вы на месте': 'You have arrived',
+  'Круговое движение, {n}-й съезд': 'Roundabout, exit {n}',
+  'Круговое движение': 'Roundabout',
+  'Начните движение': 'Start driving',
+  'Через {m} м': 'In {m} m',
   // «TaxiPark Маршрут»: межгород и линии
   'Постоянный маршрут с остановками внутри города. Только машины на 7 и больше пассажирских мест': 'A fixed route with stops inside the city. Only cars with 7 or more passenger seats',
   'Городская линия — только для машин на 7 и больше мест. Уберите «Городская линия» или укажите верное число мест': 'City lines are only for cars with 7 or more seats. Remove “City line” or enter the correct number of seats',

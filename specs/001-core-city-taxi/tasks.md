@@ -36,20 +36,20 @@ description: "Задачи на расхождения спецификации 
 
 **Independent Test**: quickstart §6 — сетевой лог без обращений к `openstreetmap.org`, `project-osrm.org`, Яндексу и Google.
 
-- [ ] T005 [MAP] E2E-скрипт `backend/scripts/e2e-own-maps.ts`: `GET /maps/config` → `provider=osm`, `tilesUrl` на своём домене; `/geo/osm/route` и `/geo/osm/suggest` идут на `OSRM_API_BASE`/`OSM_API_BASE` (заглушки), а без них — ошибка конфигурации в production, а не публичный сервер
-- [ ] T006 [P] [MAP] Скрипт сборки плиток `infra/maps/build-tiles.sh` (pmtiles extract по `infra/maps/uzbekistan.geojson`, maxzoom 15)
-- [ ] T007 [P] [MAP] Скрипт сборки OSRM `infra/maps/build-osrm.sh` (Geofabrik Uzbekistan, профиль car, MLD)
-- [ ] T008 [P] [MAP] Скрипт импорта Nominatim `infra/maps/build-nominatim.sh` (Uzbekistan, языки ru, uz)
-- [ ] T009 [MAP] Добавить сервисы `tiles` (go-pmtiles), `osrm`, `nominatim` во внутреннюю сеть `docker-compose.vps.yml`; `OSRM_API_BASE=http://osrm:5000`, `OSM_API_BASE=http://nominatim:8080` для `api`
-- [ ] T010 [MAP] Раздача `/tiles/*` через Caddy с кэшем в `deploy/vps/Caddyfile`; OSRM и Nominatim наружу не публикуются
-- [ ] T011 [MAP] Этап «Карты» в `install-vps.sh` и `update-vps.sh` + еженедельное обновление `infra/maps/update-maps.sh` (сборка в новый каталог → проверка → переключение → откат)
-- [ ] T012 [MAP] `backend/src/maps/maps.module.ts`: `provider` по умолчанию `osm`; в production без `OSM_API_BASE`/`OSRM_API_BASE` — понятная ошибка вместо публичных серверов; `Accept-Language` по языку пользователя; `tilesUrl`/`styleUrl` в `/maps/config`
-- [ ] T013 [MAP] Справочник мест: поиск `places` (pg_trgm) до Nominatim в `/geo/osm/suggest`, CRUD `/admin/places` в `backend/src/maps/places.controller.ts`
-- [ ] T014 [P] [MAP] Стили карты light/dark с подписями `name:uz`/`name:ru` и атрибуцией OSM в `infra/maps/styles/`
-- [ ] T015 [MAP] `mobile/packages/taxi_core/lib/src/maps.dart`: в режиме OSM — векторный слой `flutter_map_vector_tiles` с `tilesUrl` и стилем по языку и ночному режиму вместо `tile.openstreetmap.org`; зависимость в `mobile/packages/taxi_core/pubspec.yaml`
-- [ ] T016 [MAP] Пошаговые подсказки манёвров для водителя (OSRM `steps=true`) на экране заказа `mobile/driver_app/lib/screens/home_screen.dart`; маршрут `/geo/osm/route` отдаёт `steps`
-- [ ] T017 [P] [MAP] `admin/src/maps.ts`: подложка `protomaps-leaflet` со своего `/tiles` вместо `tile.openstreetmap.org`
-- [ ] T018 [P] [MAP] Экран «Справочник мест» в `admin/src/pages/Places.tsx` и пункт меню в `admin/src/App.tsx`
+- [x] T005 [MAP] E2E-скрипт `backend/scripts/e2e-own-maps.ts`: `GET /maps/config` → `provider=osm`, `tilesUrl` и стили на своём домене; `/geo/osm/*` идут на `OSRM_API_BASE`/`OSM_API_BASE` (мок); язык, справочник мест, подсказки манёвров. Без своих серверов — предупреждение в «Системе» (не отказ, чтобы обновление не остановило работающий сервис)
+- [x] T006 [P] [MAP] Скрипт сборки плиток `infra/maps/build-tiles.sh` (pmtiles extract по `infra/maps/uzbekistan.geojson`, maxzoom 15)
+- [x] T007 [P] [MAP] Скрипт сборки OSRM `infra/maps/build-osrm.sh` (Geofabrik Uzbekistan, профиль car, MLD)
+- [x] T008 [P] [MAP] Импорт Nominatim (Uzbekistan) — сервис `nominatim` в `docker-compose.maps.yml` импортирует при первом запуске и обновляется сам (REPLICATION_URL); запуск и ожидание — `infra/maps/install-maps.sh`
+- [x] T009 [MAP] Добавить сервисы `tiles` (go-pmtiles), `osrm`, `nominatim` во внутреннюю сеть `docker-compose.vps.yml`; `OSRM_API_BASE=http://osrm:5000`, `OSM_API_BASE=http://nominatim:8080` для `api`
+- [x] T010 [MAP] Раздача `/tiles/*` через Caddy с кэшем в `deploy/vps/Caddyfile`; OSRM и Nominatim наружу не публикуются
+- [x] T011 [MAP] Этап «Карты» в `install-vps.sh` и `update-vps.sh` + еженедельное обновление `infra/maps/update-maps.sh` (сборка в новый каталог → проверка → переключение → откат)
+- [x] T012 [MAP] `backend/src/maps/maps.module.ts`: `provider` по умолчанию `osm`; в production без `OSM_API_BASE`/`OSRM_API_BASE` — понятная ошибка вместо публичных серверов; `Accept-Language` по языку пользователя; `tilesUrl`/`styleUrl` в `/maps/config`
+- [x] T013 [MAP] Справочник мест: поиск `places` (pg_trgm) до Nominatim в `/geo/osm/suggest`, CRUD `/admin/places` в `backend/src/maps/places.controller.ts`
+- [x] T014 [P] [MAP] Стили карты light/dark × ru/uz генерируются `infra/maps/make-styles.mjs` (@protomaps/basemaps) при сборке плиток; шрифты и значки — свои (basemaps-assets)
+- [x] T015 [MAP] `mobile/packages/taxi_core/lib/src/maps.dart`: в режиме OSM — векторный слой `flutter_map_vector_tiles` с `tilesUrl` и стилем по языку и ночному режиму вместо `tile.openstreetmap.org`; зависимость в `mobile/packages/taxi_core/pubspec.yaml`
+- [x] T016 [MAP] Пошаговые подсказки манёвров для водителя (OSRM `steps=true`) на экране заказа `mobile/driver_app/lib/screens/home_screen.dart`; маршрут `/geo/osm/route` отдаёт `steps`
+- [x] T017 [P] [MAP] `admin/src/maps.ts`: подложка `protomaps-leaflet` со своего `/tiles` вместо `tile.openstreetmap.org`
+- [x] T018 [P] [MAP] Экран «Справочник мест» в `admin/src/pages/Places.tsx` и пункт меню в `admin/src/App.tsx`
 
 **Checkpoint**: quickstart §6 и §2 (шаги 1–3) проходят в режиме OSM на реальных телефонах
 

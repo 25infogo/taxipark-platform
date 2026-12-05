@@ -67,7 +67,7 @@ export const DEFAULT_SETTINGS = {
   autoSendReleases: true,                    // новую версию водительского APK сразу отправлять в группу
   requireDocs: false,                        // не выпускать на линию без одобренных фото документов
   // --- карты: yandex (MapKit / JS API 2.1) или google (Maps SDK / Maps JS + Routes, Places, Geocoding через сервер)
-  mapProvider: 'yandex',
+  mapProvider: 'osm',                          // SuperTaxi: OpenStreetMap со своими серверами — по умолчанию
   yandexJsKey: '',                            // ключ «JavaScript API и HTTP Геокодер» для админ-панели ('' — YANDEX_JS_KEY из .env)
   googleJsKey: '',                            // браузерный ключ Google Maps JavaScript API (ограничьте по домену панели)
   googleTraffic: false,                       // маршруты Google с учётом пробок (SKU Pro — дороже)

@@ -50,6 +50,8 @@ export class SystemService {
       const on = ov.gateways.filter((g) => g.online && g.enabled).length;
       add('smsgw', on > 0, 'critical', `Телефоны SMS-шлюза на связи: ${on} из ${ov.gateways.length}`, 'Проверьте, что телефон включён, на зарядке и приложение «TaxiPark SMS-шлюз» запущено');
     }
+    add('ownmaps', !!e.OSM_API_BASE && !!e.OSRM_API_BASE, 'warning', 'Свои серверы карт (Nominatim и OSRM)',
+      'Публичные серверы OpenStreetMap запрещают нагрузку коммерческого приложения. Поднимите свои: infra/maps (install-vps.sh, шаг «Карты») и задайте OSM_API_BASE, OSRM_API_BASE');
     add('cors', !!e.CORS_ORIGINS && e.CORS_ORIGINS !== '*', 'warning', 'CORS ограничен доменом админки', 'CORS_ORIGINS=https://admin.ваш-домен.uz');
     add('https', (e.PUBLIC_URL ?? '').startsWith('https://'), 'critical', 'Публичный адрес по HTTPS', 'PUBLIC_URL=https://api.ваш-домен.uz + сертификат Let’s Encrypt');
     add('cardkey', /^[0-9a-f]{64}$/i.test(e.CARD_ENC_KEY ?? ''), 'critical', 'Ключ шифрования номеров карт (CARD_ENC_KEY)', 'openssl rand -hex 32');

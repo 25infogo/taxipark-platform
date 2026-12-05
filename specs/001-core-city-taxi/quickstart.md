@@ -5,7 +5,7 @@
 реальными телефонами (клиент — `client_app`, водитель — `driver_app`) и панелью оператора (`admin`).
 
 ## 0. Подготовка
-1. `infra/maps/build-tiles.sh && build-osrm.sh && build-nominatim.sh` — завершились без ошибок.
+1. `sudo bash infra/maps/install-maps.sh` (или шаг «Карты» в `install-vps.sh`) — плитки, граф OSRM, импорт Nominatim завершились без ошибок; в «Системе» проверка «Свои серверы карт» зелёная.
 2. `curl https://<domain>/tiles/uzbekistan.json` → 200, есть `vector_layers`; `curl https://<domain>/api/maps/config` → `provider: osm`, `tilesUrl` на своём домене.
 3. С самого сервера (OSRM и Photon наружу закрыты): `docker compose exec api wget -qO- "http://osrm:5000/route/v1/driving/64.4286,39.7747;64.4100,39.7680?overview=false"` → `"code":"Ok"`.
 4. `docker compose exec api wget -qO- "http://nominatim:8080/search?q=Ark&format=jsonv2&accept-language=uz"` → есть результаты в Бухаре.

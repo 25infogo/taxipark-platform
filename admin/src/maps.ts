@@ -5,7 +5,11 @@ import { api } from './api';
 
 export type LL = [number, number]; // [lat, lng]
 export type MarkerKind = 'free' | 'busy' | 'search' | 'nodrivers' | 'A' | 'B' | 'stop';
-export interface MapsConfig { provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number } }
+export interface MapsConfig {
+  provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number };
+  /** SuperTaxi: свои векторные плитки Protomaps ({z}/{x}/{y}.mvt) */
+  tilesUrl?: string;
+}
 
 export interface PanelMap {
   marker(id: string, p: LL, kind: MarkerKind, hint?: string): void;
@@ -42,6 +46,11 @@ export function loadMaps(): Promise<MapsConfig | null> {
       // Leaflet загружается только в режиме OSM — в остальных случаях не утяжеляет панель
       const [L] = await Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]);
       w.L = (L as any).default ?? L;
+      // protomaps-leaflet ищет глобальный L, поэтому грузится после Leaflet
+      const pm = await import('protomaps-leaflet');
+      osmTiles.leaflet = pm.leafletLayer as any;
+      osmTiles.url = c.tilesUrl;
+      osmTiles.dark = document.documentElement.dataset.theme === 'dark';
       return c;
     }
     if (c.provider === 'google') {
@@ -205,12 +214,17 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
 }
 
 // ---------------- OpenStreetMap (Leaflet): бесплатно, без ключа
+const osmTiles: { url?: string; dark?: boolean; leaflet?: (o: any) => any } = {};
 function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const L = (window as any).L;
   const map = L.map(el, { zoomControl: true, doubleClickZoom: true }).setView(center, zoom);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank">Leaflet</a>');
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+  // SuperTaxi (Принцип I): подложка — свои векторные плитки Protomaps через protomaps-leaflet,
+  // а не tile.openstreetmap.org (правила OSMF запрещают нагрузку коммерческого приложения)
+  const tilesUrl = osmTiles.url ?? '/tiles/{z}/{x}/{y}.mvt';
+  osmTiles.leaflet!({
+    url: tilesUrl, flavor: osmTiles.dark ? 'dark' : 'light', lang: 'ru', maxDataZoom: 15,
+    attribution: '<a href="https://github.com/protomaps/basemaps" target="_blank">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
   }).addTo(map);
   const objs = new Map<string, any>();
   const put = (id: string, o: any) => { objs.get(id)?.remove(); objs.set(id, o.addTo(map)); };

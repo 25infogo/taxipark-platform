@@ -67,6 +67,8 @@ async function main() {
   console.log('\n1. Двухфакторный вход персонала (FR-007)');
   let A = (await call('POST', '/auth/login', ADMIN)).accessToken;
   ok(A, 'администратор вошёл по паролю (2FA ещё не включена)');
+  // коды входа в ответе API — только с SMS-провайдером console (другие e2e могли переключить шлюз)
+  await call('PUT', '/admin/settings', { smsProvider: 'console' }, A);
   const setup = await call('POST', '/me/totp/setup', {}, A);
   ok(setup.otpauthUrl?.startsWith('otpauth://totp/') && setup.qrDataUrl?.startsWith('data:image/png'), 'настройка 2FA: ссылка otpauth и QR-код');
   ok(await status(call('POST', '/me/totp/enable', { code: '000000' }, A)) === 400, 'неверный код при включении отклонён');
