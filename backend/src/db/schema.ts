@@ -84,6 +84,9 @@ export const users = pgTable('users', {
   appVersion: text('app_version'),
   appBuild: integer('app_build'),
   appPlatform: text('app_platform'),
+  // двухфакторный вход персонала (TOTP, RFC 6238); секрет зашифрован AES-256-GCM
+  totpSecret: text('totp_secret'),
+  totpEnabled: boolean('totp_enabled').notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -182,6 +185,10 @@ export const tariffs = pgTable('tariffs', {
 });
 
 export type StopPoint = { address: string; lat: number; lng: number };
+export type PriceBreakdown = {
+  mode: 'METER' | 'ZONE'; zoneName?: string | null; zoneFare?: number; outsideKm?: number; outsideAmount?: number;
+  nightCoef?: number; waitAmount?: number; surcharges?: { code: string; amount: number }[];
+};
 export type DriverFilters = {
   maxPickupM?: number; minPrice?: number; payments?: string[]; classes?: string[];
   home?: { on: boolean; lat: number; lng: number; address: string };
@@ -246,6 +253,15 @@ export const orders = pgTable('orders', {
   zoneMultiplier: doublePrecision('zone_multiplier').notNull().default(1),
   chained: boolean('chained').notNull().default(false), // назначен водителю до завершения предыдущей поездки
   airAt: ts('air_at'), // когда заказ попал в эфир
+  // --- SuperTaxi 001: ценовые зоны и доплаты
+  pricingMode: text('pricing_mode').notNull().default('METER'), // METER | ZONE — режим цены на момент создания
+  pricingZoneId: text('pricing_zone_id'),        // null в режиме ZONE — тариф «Вне ценовых зон»
+  zoneTariffId: text('zone_tariff_id'),
+  estOutsideM: integer('est_outside_m').notNull().default(0),
+  finalOutsideM: integer('final_outside_m'),
+  surchargesTotal: integer('surcharges_total').notNull().default(0),
+  priceBreakdown: jsonb('price_breakdown').$type<PriceBreakdown>(),
+  noDriversAlertAt: ts('no_drivers_alert_at'),   // когда оператору отправлен сигнал «нет водителя»
 }, (t) => ({
   statusIdx: index('orders_status_idx').on(t.status),
   clientIdx: index('orders_client_idx').on(t.clientId, t.createdAt),
@@ -634,3 +650,104 @@ export const bookings = pgTable('bookings', {
   boardedAt: ts('boarded_at'),
   doneAt: ts('done_at'),
 }, (t) => ({ tripIdx: index('bookings_trip_idx').on(t.tripId), clientIdx: index('bookings_client_idx').on(t.clientId, t.createdAt) }));
+
+// ===================================================================== SuperTaxi 001
+// Ценовые зоны (фиксированная цена внутри зоны), зона обслуживания, доплаты, справочник мест, журнал аудита.
+// Полигоны — [[lat, lng], ...], как у существующей таблицы zones.
+
+export const pricingZones = pgTable('pricing_zones', {
+  id: id(),
+  nameRu: text('name_ru').notNull(),
+  nameUz: text('name_uz').notNull(),
+  polygon: jsonb('polygon').$type<[number, number][]>().notNull(),
+  priority: integer('priority').notNull().default(100), // меньше — выше; при пересечении зон выигрывает меньший
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/** Тариф ценовой зоны по классу. pricingZoneId = null — тариф «Вне ценовых зон». Версии: новая закрывает старую. */
+export const zoneTariffs = pgTable('zone_tariffs', {
+  id: id(),
+  pricingZoneId: text('pricing_zone_id').references(() => pricingZones.id, { onDelete: 'cascade' }),
+  carClass: carClassEnum('car_class').notNull(),
+  zoneFare: integer('zone_fare').notNull(),         // в зоне — цена поездки; вне зон — цена подачи
+  outsidePerKm: integer('outside_per_km').notNull(), // в зоне — за км вне зоны; вне зон — за км всего маршрута
+  nightCoef: doublePrecision('night_coef').notNull().default(1),
+  activeFrom: ts('active_from').notNull().defaultNow(),
+  activeTo: ts('active_to'),
+  createdById: text('created_by_id'),
+}, (t) => ({ zoneClassIdx: index('zt_zone_class_idx').on(t.pricingZoneId, t.carClass, t.activeTo) }));
+
+export const serviceZones = pgTable('service_zones', {
+  id: id(),
+  name: text('name').notNull(),
+  polygon: jsonb('polygon').$type<[number, number][]>().notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const surchargeTypes = pgTable('surcharge_types', {
+  id: id(),
+  code: text('code').notNull().unique(),
+  nameRu: text('name_ru').notNull(),
+  nameUz: text('name_uz').notNull(),
+  active: boolean('active').notNull().default(true),
+  sort: integer('sort').notNull().default(0),
+});
+
+export const zoneTariffSurcharges = pgTable('zone_tariff_surcharges', {
+  zoneTariffId: text('zone_tariff_id').notNull().references(() => zoneTariffs.id, { onDelete: 'cascade' }),
+  surchargeTypeId: text('surcharge_type_id').notNull().references(() => surchargeTypes.id, { onDelete: 'cascade' }),
+  amount: integer('amount').notNull(),
+}, (t) => ({ pk: uniqueIndex('zts_pk').on(t.zoneTariffId, t.surchargeTypeId) }));
+
+/** Суммы доплат для тарифов по счётчику (режим METER). */
+export const tariffSurcharges = pgTable('tariff_surcharges', {
+  tariffId: text('tariff_id').notNull().references(() => tariffs.id, { onDelete: 'cascade' }),
+  surchargeTypeId: text('surcharge_type_id').notNull().references(() => surchargeTypes.id, { onDelete: 'cascade' }),
+  amount: integer('amount').notNull(),
+}, (t) => ({ pk: uniqueIndex('ts_pk').on(t.tariffId, t.surchargeTypeId) }));
+
+export const orderSurcharges = pgTable('order_surcharges', {
+  id: id(),
+  orderId: text('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  surchargeTypeId: text('surcharge_type_id').notNull().references(() => surchargeTypes.id),
+  amount: integer('amount').notNull(),               // копия суммы из тарифа на момент добавления
+  addedByUserId: text('added_by_user_id').notNull(),
+  addedAt: ts('added_at').notNull().defaultNow(),
+  removedByUserId: text('removed_by_user_id'),
+  removedAt: ts('removed_at'),
+  removeReason: text('remove_reason'),
+}, (t) => ({ orderIdx: index('osur_order_idx').on(t.orderId) }));
+
+/** Справочник популярных мест (ориентиры), поиск до Nominatim. */
+export const places = pgTable('places', {
+  id: id(),
+  nameRu: text('name_ru').notNull(),
+  nameUz: text('name_uz').notNull(),
+  aliases: text('aliases').array().notNull().default([]),
+  lat: doublePrecision('lat').notNull(),
+  lng: doublePrecision('lng').notNull(),
+  kind: text('kind'),
+  active: boolean('active').notNull().default(true),
+  createdById: text('created_by_id'),
+  createdAt: createdAt(),
+});
+
+/** Журнал аудита действий персонала. Изменение и удаление записей запрещены триггером в БД. */
+export const auditLog = pgTable('audit_log', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  actorUserId: text('actor_user_id'),
+  actorRole: roleEnum('actor_role'),
+  action: text('action').notNull(),
+  entity: text('entity'),
+  entityId: text('entity_id'),
+  reason: text('reason'),
+  before: jsonb('before'),
+  after: jsonb('after'),
+  ip: text('ip'),
+  createdAt: createdAt(),
+}, (t) => ({
+  entityIdx: index('audit_entity_idx').on(t.entity, t.entityId, t.createdAt),
+  actorIdx: index('audit_actor_idx').on(t.actorUserId, t.createdAt),
+}));

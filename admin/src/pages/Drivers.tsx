@@ -107,7 +107,10 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
       <h4>Допуск</h4>
       <div className="actions">
         <button onClick={() => save({ status: 'APPROVED', classes: classes.length ? classes : ['ECONOMY'] }, 'Водитель допущен')}>Допустить</button>
-        <button className="danger" onClick={() => save({ status: 'BLOCKED' }, 'Водитель заблокирован')}>Заблокировать</button>
+        <button className="danger" onClick={() => {
+          const reason = prompt('Причина блокировки (обязательно)');
+          if (reason !== null) save({ status: 'BLOCKED', reason }, 'Водитель заблокирован');
+        }}>Заблокировать</button>
       </div>
       <h4>Приоритет и режим приёма заказов</h4>
       <div className="actions">

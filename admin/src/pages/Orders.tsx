@@ -45,8 +45,14 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
           {['NO_DRIVERS', 'SEARCHING'].includes(o.status) && (
             <button className="secondary" onClick={() => act(() => api(`/admin/orders/${id}/research`, { method: 'POST' }), 'Поиск перезапущен')}>Искать заново</button>
           )}
+          {['ASSIGNED', 'ARRIVED'].includes(o.status) && (
+            <button className="secondary" onClick={() => {
+              const reason = prompt('Причина снятия водителя (обязательно)');
+              if (reason !== null) act(() => api(`/admin/orders/${id}/unassign`, { method: 'POST', body: { reason } }), 'Водитель снят, заказ снова в поиске');
+            }}>Снять водителя</button>
+          )}
           <button className="danger" onClick={() => {
-            const reason = prompt('Причина отмены');
+            const reason = prompt('Причина отмены (обязательно)');
             if (reason !== null) act(() => api(`/admin/orders/${id}/cancel`, { method: 'POST', body: { reason } }), 'Заказ отменён');
           }}>Отменить</button>
         </div>

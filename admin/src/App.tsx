@@ -14,6 +14,7 @@ import TelegramBot from './pages/TelegramBot';
 import Licenses from './pages/Licenses';
 import SmsGateway from './pages/SmsGateway';
 import Maps from './pages/Maps';
+import { AuditLog, Security } from './pages/Security';
 import UpdatesButton from './UpdatesButton';
 
 const PAGES = [
@@ -36,6 +37,8 @@ const PAGES = [
   { id: 'sms', label: 'SMS-шлюз', el: <SmsGateway /> },
   { id: 'maps', label: 'Карты', el: <Maps /> },
   { id: 'settings', label: 'Настройки', el: <Settings />, admin: true },
+  { id: 'security', label: 'Безопасность', el: <Security /> },
+  { id: 'audit', label: 'Журнал аудита', el: <AuditLog />, admin: true },
   { id: 'system', label: 'Система', el: <System />, admin: true },
 ];
 
@@ -43,12 +46,21 @@ function Login() {
   const toast = useToast();
   const [phone, setPhone] = useState('+998');
   const [password, setPassword] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [code, setCode] = useState('');
+  const done = (r: any) => {
+    auth.set(r.accessToken, r.refreshToken, r.role);
+    // администратор обязан включить 2FA (настройка requireStaffTotp) — сразу открываем «Безопасность»
+    if (r.totpSetupRequired) location.hash = 'security';
+    location.reload();
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (mfaToken) return done(await api('/auth/login/totp', { method: 'POST', body: { mfaToken, code } }));
       const r = await api('/auth/login', { method: 'POST', body: { phone, password } });
-      auth.set(r.accessToken, r.refreshToken, r.role);
-      location.reload();
+      if (r.mfaRequired) { setMfaToken(r.mfaToken); return; }
+      done(r);
     } catch (err) { toast.err(err); }
   };
   return (
@@ -56,9 +68,17 @@ function Login() {
       {toast.node}
       <form onSubmit={submit} className="card">
         <h2>TaxiPark · диспетчерская</h2>
-        <label>Телефон<input value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
-        <label>Пароль<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        <button type="submit">Войти</button>
+        {!mfaToken ? (
+          <>
+            <label>Телефон<input value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+            <label>Пароль<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          </>
+        ) : (
+          <label>Код из приложения-аутентификатора
+            <input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+          </label>
+        )}
+        <button type="submit">{mfaToken ? 'Подтвердить' : 'Войти'}</button>
         <a href="/download" style={{ display: 'block', textAlign: 'center', marginTop: 12, color: '#555' }}>Скачать приложения для пассажиров и водителей</a>
       </form>
     </div>

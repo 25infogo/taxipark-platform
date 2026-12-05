@@ -84,6 +84,13 @@ export const DEFAULT_SETTINGS = {
   lineMinSeats: 7,                          // городские линии — только машины с таким числом пассажирских мест и больше
   requireTaxiLicense: true,                  // не выпускать на линию без действующей лицензии, подтверждённой оператором
   taxiLicenseWarnDays: 14,                   // предупреждать водителя за N дней до окончания срока
+  // --- SuperTaxi 001
+  pricingMode: 'METER' as 'METER' | 'ZONE',  // METER — по счётчику (v2); ZONE — фиксированная цена ценовой зоны
+  priceRoundTo: 100,                          // шаг округления цены, сум (для режима ZONE рекомендовано 500)
+  noDriversAlertSec: 180,                     // без водителя дольше — сигнал оператору (поиск продолжается)
+  noDriversAutoCancelSec: 600,                // после сигнала без назначения — автоотмена с уведомлением клиента
+  tilesUrl: '/tiles/{z}/{x}/{y}.mvt',         // векторные плитки со своего сервера (Protomaps)
+  requireStaffTotp: false,                    // администратор обязан включить двухфакторный вход
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

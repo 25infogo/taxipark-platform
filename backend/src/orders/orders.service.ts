@@ -120,7 +120,7 @@ export class OrdersService {
     if (!v) throw new NotFoundException('Заказ не найден');
     const isAdmin = u.role === 'ADMIN' || u.role === 'DISPATCHER';
     if (!isAdmin && v.clientId !== u.sub && v.driverId !== u.driverId) throw new ForbiddenException();
-    return v;
+    return isAdmin ? v : this.views.forParticipant(v);
   }
 
   async cancelByClient(clientId: string, orderId: string, reason?: string) {
@@ -136,7 +136,7 @@ export class OrdersService {
     const late = o.status === 'ARRIVED'
       || (o.status === 'ASSIGNED' && o.assignedAt && Date.now() - o.assignedAt.getTime() > s.clientFreeCancelSec * 1000);
     const fee = late && o.paymentMethod !== 'CASH' ? tariff.cancelFee : 0;
-    return this.cancel(o, 'CLIENT', reason, fee);
+    return this.views.forParticipant(await this.cancel(o, 'CLIENT', reason, fee));
   }
 
   async cancel(o: Order, by: 'CLIENT' | 'DRIVER' | 'DISPATCHER' | 'SYSTEM', reason?: string, fee = 0) {
@@ -172,7 +172,7 @@ export class OrdersService {
       const [d] = await this.db.select({ userId: drivers.userId }).from(drivers).where(eq(drivers.id, o.driverId));
       await this.applyRating(d.userId, rating);
     }
-    return this.views.view(orderId);
+    return this.views.forParticipant(await this.views.view(orderId));
   }
 
   private async applyRating(userId: string, rating: number) {
@@ -294,7 +294,7 @@ export class OrdersService {
     this.rt.leaveOrder(orderId);
     await this.push.send(client.fcmToken, 'Поездка завершена',
       o.paymentMethod === 'CASH' ? `Оплатите водителю ${toPay} сум` : `Сумма поездки: ${toPay} сум`, { type: 'order', orderId });
-    return v;
+    return this.views.forParticipant(v);
   }
 
   /** Списание с карты. При отказе клиент получит ссылку Click/Payme, водителю деньги зачислятся после оплаты. */

@@ -18,6 +18,8 @@ async function main() {
     { carClass: 'DELIVERY', name: 'Доставка', description: 'Посылки до 20 кг', baseFare: 6000, perKm: 1800, perMin: 200, minFare: 10000, cancelFee: 5000, commissionPercent: 12, sortOrder: 5 },
   ];
   for (const t of tariffs) await db.insert(schema.tariffs).values(t).onConflictDoNothing();
+  // SuperTaxi: вид доплаты «Багаж» (сумму задаёт администратор в тарифах)
+  await db.insert(schema.surchargeTypes).values({ code: 'luggage', nameRu: 'Багаж', nameUz: 'Yuk', sort: 1 }).onConflictDoNothing();
   const phone = process.env.ADMIN_PHONE ?? '+998900000000';
   const passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD ?? 'admin12345', 10);
   await db.insert(schema.users).values({ phone, name: 'Администратор', role: 'ADMIN', passwordHash })

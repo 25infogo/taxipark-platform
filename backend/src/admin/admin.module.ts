@@ -1,13 +1,14 @@
 // API админ-панели и диспетчерской.
 import {
-  BadRequestException, Body, Controller, Delete, Get, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
+  BadRequestException, Body, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import type { Response } from 'express';
 import ExcelJS from 'exceljs';
 import { RealtimeService } from '../core/realtime';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, Min, ValidateNested,
+  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
 import { and, desc, eq, gte, ilike, inArray, lte, or, sql, SQL } from 'drizzle-orm';
@@ -18,6 +19,7 @@ import { PresenceService } from '../core/presence.service';
 import { DispatchService } from '../core/dispatch.service';
 import { OrdersModule } from '../orders/orders.module';
 import { OrdersService } from '../orders/orders.service';
+import { PushService } from '../notifications/notifications';
 import {
   cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
@@ -42,9 +44,11 @@ class DispatcherOrderDto {
   @IsOptional() @IsISO8601() scheduledAt?: string;
 }
 class AssignDto { @IsString() driverId: string; }
-class CancelDto { @IsOptional() @IsString() reason?: string; }
+// FR-021: действия оператора над заказами и людьми — только с причиной (пишется в журнал аудита)
+class CancelDto { @IsString() @MinLength(3, { message: 'Укажите причину (не короче 3 символов)' }) reason: string; }
 class DriverPatchDto {
   @IsOptional() @IsIn(['PENDING', 'APPROVED', 'BLOCKED']) status?: 'PENDING' | 'APPROVED' | 'BLOCKED';
+  @IsOptional() @IsString() reason?: string; // обязательно при блокировке
   @IsOptional() @IsInt() @Min(0) @Max(100) priority?: number;
   /** null — общий режим парка */
   @IsOptional() @IsIn(['AUTO', 'AIR', 'HYBRID', null]) acceptMode?: 'AUTO' | 'AIR' | 'HYBRID' | null;
@@ -93,7 +97,7 @@ class StaffDto {
   @IsString() password: string;
   @IsIn(['ADMIN', 'DISPATCHER']) role: 'ADMIN' | 'DISPATCHER';
 }
-class BlockDto { @IsBoolean() blocked: boolean; }
+class BlockDto { @IsBoolean() blocked: boolean; @IsOptional() @IsString() reason?: string; }
 class ModeDto { @IsIn(['AUTO', 'AIR', 'HYBRID']) mode: 'AUTO' | 'AIR' | 'HYBRID'; }
 class BonusDto { @IsInt() amount: number; @IsOptional() @IsString() comment?: string; }
 class ZoneDto {
@@ -105,13 +109,38 @@ class ZoneDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
+/** FR-025: баланс водителя должен совпадать с суммой его операций. Расхождение — сигнал в панель. */
+@Injectable()
+export class BalanceCheckService {
+  private log = new Logger('BalanceCheck');
+  constructor(@InjectDb() private db: DB, private rt: RealtimeService) {}
+
+  async check(driverId?: string) {
+    const rows = await this.db.select({
+      driverId: drivers.id, balance: drivers.balance,
+      // имена таблиц явно: внутри sql`` Drizzle может вывести колонку без таблицы, и подзапрос сравнит не то
+      sum: sql<number>`coalesce((select sum(dt.amount) from driver_transactions dt where dt.driver_id = "drivers"."id"), 0)::int`,
+    }).from(drivers).where(driverId ? eq(drivers.id, driverId) : undefined);
+    return rows.map((r) => ({ ...r, sumOfTransactions: r.sum, diff: r.balance - r.sum, ok: r.balance === r.sum }));
+  }
+
+  @Cron('30 3 * * *')
+  async daily() {
+    const bad = (await this.check()).filter((r) => !r.ok);
+    if (!bad.length) return;
+    this.log.error(`Баланс не совпадает с операциями у ${bad.length} водителей`);
+    this.rt.toAdmins('finance:alert', { type: 'balance_mismatch', drivers: bad.map((b) => ({ driverId: b.driverId, diff: b.diff })) });
+  }
+}
+
 @Controller('admin')
 @Auth('ADMIN', 'DISPATCHER')
 class AdminController {
   constructor(
     @InjectDb() private db: DB, private orders: OrdersService, private dispatch: DispatchService,
     private presence: PresenceService, private wallet: WalletService, private settings: SettingsService,
-    private pricing: PricingService, private rt: RealtimeService,
+    private pricing: PricingService, private rt: RealtimeService, private push: PushService,
+    private balanceCheck: BalanceCheckService,
   ) {}
 
   /** Пересчитать режим/эфир всем водителям на линии (после смены настроек парка). */
@@ -249,6 +278,24 @@ class AdminController {
     return { ok: true };
   }
 
+  /** Снять водителя с заказа: заказ возвращается в поиск без этого водителя (FR-021). */
+  @Post('orders/:id/unassign')
+  async unassign(@Param('id') id: string, @Body() dto: CancelDto) {
+    const [o] = await this.db.select().from(orders).where(eq(orders.id, id));
+    if (!o || !o.driverId || !['ASSIGNED', 'ARRIVED'].includes(o.status)) {
+      throw new BadRequestException('Снять водителя можно только до начала поездки');
+    }
+    await this.presence.setBusy(o.driverId, null, id);
+    const [du] = await this.db.select({ fcm: users.fcmToken }).from(users)
+      .innerJoin(drivers, eq(drivers.userId, users.id)).where(eq(drivers.id, o.driverId));
+    await this.push.send(du?.fcm, 'Вас сняли с заказа', `Заказ №${o.number}: ${dto.reason}`, { type: 'order', orderId: id });
+    // для водителя заказ закрыт (как отмена диспетчером), для клиента — снова поиск
+    const view = await this.orders.getForUser(id, { sub: '', role: 'ADMIN' });
+    this.rt.toDriver(o.driverId, 'order:update', { ...view, status: 'CANCELLED', cancelledBy: 'DISPATCHER', cancelReason: dto.reason, client: null });
+    await this.dispatch.startSearch(id, o.driverId);
+    return { ok: true };
+  }
+
   @Post('orders/:id/cancel')
   async cancel(@Param('id') id: string, @Body() dto: CancelDto) {
     const [o] = await this.db.select().from(orders).where(eq(orders.id, id));
@@ -284,7 +331,8 @@ class AdminController {
 
   @Patch('drivers/:id')
   async patchDriver(@Param('id') id: string, @Body() dto: DriverPatchDto) {
-    const { classes, seats, ...all } = dto;
+    const { classes, seats, reason, ...all } = dto;
+    if (dto.status === 'BLOCKED' && !(reason && reason.trim().length >= 3)) throw new BadRequestException('Укажите причину блокировки');
     // услуги и машина: линия — только 7+ мест (настройка lineMinSeats)
     if (dto.services?.includes('LINE') || seats) {
       const [cur] = await this.db.select({ services: drivers.services, seats: cars.seats }).from(drivers)
@@ -309,9 +357,19 @@ class AdminController {
 
   @Post('drivers/:id/balance')
   async balance(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: BalanceDto) {
+    if (dto.type !== 'TOPUP' && !(dto.comment && dto.comment.trim().length >= 3)) {
+      throw new BadRequestException('Для корректировки и выплаты укажите причину в комментарии');
+    }
     const amount = dto.type === 'PAYOUT' ? -Math.abs(dto.amount) : dto.type === 'TOPUP' ? Math.abs(dto.amount) : dto.amount;
     const balance = await this.wallet.driverTx(this.db, id, dto.type, amount, undefined, `${dto.comment ?? ''} (оператор ${u.sub})`.trim());
     return { balance };
+  }
+
+  @Get('drivers/:id/balance-check')
+  async balanceCheckOne(@Param('id') id: string) {
+    const [r] = await this.balanceCheck.check(id);
+    if (!r) throw new NotFoundException('Водитель не найден');
+    return { balance: r.balance, sumOfTransactions: r.sumOfTransactions, diff: r.diff, ok: r.ok };
   }
 
   @Get('drivers/:id/transactions')
@@ -344,6 +402,7 @@ class AdminController {
 
   @Patch('clients/:id') @Auth('ADMIN')
   async blockClient(@Param('id') id: string, @Body() dto: BlockDto) {
+    if (dto.blocked && !(dto.reason && dto.reason.trim().length >= 3)) throw new BadRequestException('Укажите причину блокировки');
     await this.db.update(users).set({ blocked: dto.blocked }).where(eq(users.id, id));
     return { ok: true };
   }
@@ -469,7 +528,7 @@ class AdminController {
   }
 }
 
-@Module({ imports: [OrdersModule], controllers: [AdminController] })
+@Module({ imports: [OrdersModule], controllers: [AdminController], providers: [BalanceCheckService] })
 export class AdminModule {}
 
 function range(from?: string, to?: string) {

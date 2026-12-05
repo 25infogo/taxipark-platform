@@ -7,6 +7,7 @@ import { cars, drivers, orders, tariffs, users, Order } from '../db/schema';
 import { RealtimeService } from './realtime';
 
 const driverUser = alias(users, 'driver_user');
+const CLOSED = ['COMPLETED', 'CANCELLED'];
 
 @Injectable()
 export class OrderViewService {
@@ -37,6 +38,20 @@ export class OrderViewService {
     };
   }
 
+  /**
+   * FR-015: номера телефонов сторон видны только во время заказа. После завершения или отмены клиент
+   * не получает номер водителя, а водитель — номер клиента и пассажира. Персоналу номера видны всегда.
+   */
+  forParticipant<T extends { status: string; client?: any; driver?: any; passengerPhone?: string | null } | null>(v: T): T {
+    if (!v || !CLOSED.includes(v.status)) return v;
+    return {
+      ...v,
+      passengerPhone: null,
+      client: v.client ? { ...v.client, phone: null } : v.client,
+      driver: v.driver ? { ...v.driver, phone: null } : v.driver,
+    };
+  }
+
   /** Для водителя скрываем лишнее о клиенте до принятия заказа (телефон — только после назначения). */
   offerView(o: Order, tariffName: string, clientRating: number, distanceM: number) {
     return {
@@ -50,8 +65,9 @@ export class OrderViewService {
   async broadcast(orderId: string) {
     const v = await this.view(orderId);
     if (!v) return null;
-    this.rt.toUser(v.clientId, 'order:update', v);
-    if (v.driver) this.rt.toDriver(v.driver.id, 'order:update', v);
+    const pub = this.forParticipant(v);
+    this.rt.toUser(v.clientId, 'order:update', pub);
+    if (v.driver) this.rt.toDriver(v.driver.id, 'order:update', pub);
     this.rt.toAdmins('order:update', v);
     return v;
   }

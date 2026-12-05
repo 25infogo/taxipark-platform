@@ -23,10 +23,10 @@ description: "Задачи на расхождения спецификации 
 
 ## Phase 1: Setup
 
-- [ ] T001 Добавить в репозиторий спецификации `specs/`, `.specify/` и ссылку на них в `README.md` (раздел «Разработка по спецификациям»)
-- [ ] T002 Создать Drizzle-миграцию `backend/drizzle/0008_supertaxi_core.sql` по data-model.md: `pricing_zones`, `zone_tariffs`, `service_zones`, `surcharge_types`, `zone_tariff_surcharges`, `tariff_surcharges`, `order_surcharges`, `places`, `audit_log`, новые поля `users` и `orders`, триггеры запрета UPDATE/DELETE для `audit_log` и `driver_transactions`; таблицы — в `backend/src/db/schema.ts`
-- [ ] T003 [P] Добавить новые ключи настроек (`pricingMode`, `priceRoundTo`, `noDriversAlertSec`, `noDriversAutoCancelSec`, `tilesUrl`) с значениями по умолчанию в `backend/src/common/infra.ts`
-- [ ] T004 [P] Сид: вид доплаты `luggage` (RU «Багаж», UZ «Yuk») в `backend/src/seed.ts`
+- [x] T001 Добавить в репозиторий спецификации `specs/`, `.specify/` и ссылку на них в `README.md` (раздел «Разработка по спецификациям»)
+- [x] T002 Создать Drizzle-миграцию `backend/drizzle/0008_supertaxi_core.sql` по data-model.md: `pricing_zones`, `zone_tariffs`, `service_zones`, `surcharge_types`, `zone_tariff_surcharges`, `tariff_surcharges`, `order_surcharges`, `places`, `audit_log`, новые поля `users` и `orders`, триггеры запрета UPDATE/DELETE для `audit_log` и `driver_transactions`; таблицы — в `backend/src/db/schema.ts`
+- [x] T003 [P] Добавить новые ключи настроек (`pricingMode`, `priceRoundTo`, `noDriversAlertSec`, `noDriversAutoCancelSec`, `tilesUrl`) с значениями по умолчанию в `backend/src/common/infra.ts`
+- [x] T004 [P] Сид: вид доплаты `luggage` (RU «Багаж», UZ «Yuk») в `backend/src/seed.ts`
 
 ---
 
@@ -102,12 +102,12 @@ description: "Задачи на расхождения спецификации 
 
 Можно выполнять параллельно с фазами 2 и 4.
 
-- [ ] T039 [SEC] E2E-скрипт `backend/scripts/e2e-security.ts`: номер другой стороны не отдаётся после COMPLETED/CANCELLED; действия оператора без `reason` → 400; запись в `audit_log`; UPDATE/DELETE `audit_log` и `driver_transactions` отклоняются БД; вход персонала с TOTP; сверка баланса
-- [ ] T040 [SEC] Модуль аудита `backend/src/audit/audit.module.ts` и вызовы во всех изменяющих действиях `admin.module.ts`, `finance/*`, `maps.module.ts` (настройки), тарифах и зонах
-- [ ] T041 [SEC] Скрытие номеров для клиента и водителя после COMPLETED/CANCELLED в `backend/src/core/order-view.service.ts` (персоналу — без изменений); экраны истории не показывают кнопку звонка
-- [ ] T042 [SEC] Обязательная причина для отмены, снятия водителя, блокировок и корректировки баланса (`reason` в DTO) в `backend/src/admin/admin.module.ts` и поля причины в `admin/src/pages/Orders.tsx`, `Drivers.tsx`, `Ops.tsx`
-- [ ] T043 [SEC] TOTP для персонала: `/me/totp/setup|enable`, `/auth/login/totp`, обязательность для ADMIN (настройка) в `backend/src/auth/auth.module.ts`; экраны настройки и ввода кода в `admin/src/App.tsx`
-- [ ] T044 [P] [SEC] Сверка баланса `GET /admin/drivers/:id/balance-check` и ежедневная проверка всех водителей с сигналом в панель в `backend/src/finance/finance.module.ts`
+- [x] T039 [SEC] E2E-скрипт `backend/scripts/e2e-security.ts`: номер другой стороны не отдаётся после COMPLETED/CANCELLED; действия оператора без `reason` → 400; запись в `audit_log`; UPDATE/DELETE `audit_log` и `driver_transactions` отклоняются БД; вход персонала с TOTP; сверка баланса
+- [x] T040 [SEC] Модуль аудита `backend/src/audit/audit.module.ts` и вызовы во всех изменяющих действиях `admin.module.ts`, `finance/*`, `maps.module.ts` (настройки), тарифах и зонах
+- [x] T041 [SEC] Скрытие номеров для клиента и водителя после COMPLETED/CANCELLED в `backend/src/core/order-view.service.ts` (персоналу — без изменений); экраны истории не показывают кнопку звонка
+- [x] T042 [SEC] Обязательная причина для отмены, снятия водителя (новый `POST /admin/orders/:id/unassign`), блокировок и корректировки баланса (`reason` в DTO) в `backend/src/admin/admin.module.ts` и поля причины в `admin/src/pages/Orders.tsx`, `Drivers.tsx`, `Ops.tsx`
+- [x] T043 [SEC] TOTP для персонала: `/me/totp/setup|enable`, `/auth/login/totp`, обязательность для ADMIN (настройка) в `backend/src/auth/auth.module.ts`; экраны настройки и ввода кода в `admin/src/App.tsx`
+- [x] T044 [P] [SEC] Сверка баланса `GET /admin/drivers/:id/balance-check` и ежедневная проверка всех водителей с сигналом в панель в `backend/src/finance/finance.module.ts`
 
 ---
 

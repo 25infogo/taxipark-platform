@@ -11,11 +11,14 @@
 | POST | /orders | То же; заказ сохраняет `pricing_mode`, `pricing_zone_id`, `zone_tariff_id`, `est_outside_m` |
 | GET | /orders/:id, /orders, /driver/orders | Для `COMPLETED`/`CANCELLED` поля `client.phone` и `driver.phone` не возвращаются клиенту и водителю (персоналу — возвращаются) |
 | POST | /driver/orders/:id/complete | В ответе `priceBreakdown` с доплатами |
-| POST | /admin/orders/:id/cancel, /admin/orders/:id/assign (снятие), PATCH /admin/clients/:id, PATCH /admin/drivers/:id (блокировка), POST /admin/drivers/:id/balance | Поле `reason` **обязательно** (`400 REASON_REQUIRED`); действие пишется в `audit_log` |
+| POST | /admin/orders/:id/cancel, PATCH /admin/clients/:id и /admin/drivers/:id (блокировка), POST /admin/drivers/:id/balance (ADJUSTMENT, PAYOUT) | Поле `reason` **обязательно** (`400 REASON_REQUIRED`); действие пишется в `audit_log` |
 | POST | /auth/login (существующий вход персонала по паролю) | При `totp_enabled` ответ `{mfaRequired: true, mfaToken}` вместо токенов |
 | GET | /maps/config (существующий) | `provider` по умолчанию `osm`; новое поле `tilesUrl`, `styleUrl` |
 
 ## Новые
+
+### Снятие водителя (оператор)
+| POST | /admin/orders/:id/unassign | `{reason}`; статусы ASSIGNED/ARRIVED; водитель получает заказ как отменённый, заказ возвращается в поиск без него |
 
 ### Вход персонала
 | POST | /auth/login/totp | `{mfaToken, code}` → токены |

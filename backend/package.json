@@ -17,7 +17,8 @@
     "e2e:sms": "ts-node scripts/e2e-sms.ts",
     "e2e:maps": "ts-node scripts/e2e-maps.ts",
     "e2e:routes": "ts-node scripts/e2e-routes.ts",
-    "demo": "ts-node src/demo/demo-data.ts"
+    "demo": "ts-node src/demo/demo-data.ts",
+    "e2e:security": "ts-node scripts/e2e-security.ts"
   },
   "keywords": [],
   "author": "",
