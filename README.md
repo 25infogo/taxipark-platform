@@ -241,6 +241,7 @@ npm run e2e:security   # SuperTaxi 001: 29 проверок — двухфакт
 npm run e2e:own-maps   # свои карты: 15 проверок (мок Nominatim/OSRM на 3997)
 npm run e2e:pricing-zones # ценовые зоны: 17 проверок — цена в зоне, км вне зоны, «Вне ценовых зон», NO_TARIFF,
                        # зона обслуживания, расстояние только с сервера, версия тарифа на момент заказа (мок OSRM на 3997)
+npm run e2e:surcharges    # доплаты водителя (багаж): 15 проверок — сумма из тарифа, только ARRIVED/IN_PROGRESS, повтор, снятие, сторно оператором
 ```
 Для тестов сервер запускается с `SMS_PROVIDER=console`, `PAYME_SUBSCRIBE_MOCK=1`, `PAYOUT_PROVIDER=mock`, без `TELEGRAM_BOT_TOKEN` (сообщения бота пишутся в Redis).
 

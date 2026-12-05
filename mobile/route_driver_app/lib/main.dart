@@ -8,7 +8,7 @@ import 'route_state.dart';
 import 'screens/home_screen.dart';
 import 'screens/register_screen.dart';
 
-/// «TaxiPark Маршрут» — отдельное приложение водителя для межгорода (Ташкент ↔ Бухара и др.) и городских линий.
+/// «SuperTaxi Маршрут» — отдельное приложение водителя для межгорода (Ташкент ↔ Бухара и др.) и городских линий.
 /// Вход, сервер, обновления и карты — общие с приложением такси (пакет taxi_core).
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,7 +39,7 @@ class RouteApp extends StatelessWidget {
     final session = context.watch<Session>();
     context.watch<Lang>();
     return MaterialApp(
-      title: t('TaxiPark Маршрут'),
+      title: t('SuperTaxi Маршрут'),
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: Locale(Lang.code),

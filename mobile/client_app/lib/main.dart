@@ -38,7 +38,7 @@ class ClientApp extends StatelessWidget {
     final session = context.watch<Session>();
     context.watch<Lang>(); // перестроить интерфейс при смене языка
     return MaterialApp(
-      title: 'TaxiPark',
+      title: 'SuperTaxi',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: Locale(Lang.code),

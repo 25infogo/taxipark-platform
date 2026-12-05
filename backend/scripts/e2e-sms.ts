@@ -93,7 +93,7 @@ async function main() {
   ok(otp.sent && !otp.devCode, 'код не возвращается в ответе API (реальная отправка)');
   const sms = await until(() => p1.got.find((x) => x.phone === phone));
   const code = sms.text.match(/\d{4}/)?.[0];
-  ok(code && /TaxiPark/.test(sms.text), 'телефон-шлюз мгновенно получил SMS с кодом по сокету');
+  ok(code && /SuperTaxi/.test(sms.text), 'телефон-шлюз мгновенно получил SMS с кодом по сокету');
   const login = await call('POST', '/auth/otp/verify', { phone, code, app: 'CLIENT' });
   ok(login.accessToken, 'клиент вошёл по коду, пришедшему через свой шлюз');
   await sleep(300);

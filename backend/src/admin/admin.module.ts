@@ -20,7 +20,7 @@ import { DispatchService } from '../core/dispatch.service';
 import { OrdersModule } from '../orders/orders.module';
 import { OrdersService } from '../orders/orders.service';
 import { PushService } from '../notifications/notifications';
-import { PricingZonesController } from './pricing-zones.controller';
+import { PricingZonesController, SurchargesAdminController } from './pricing-zones.controller';
 import {
   cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
@@ -186,9 +186,33 @@ class AdminController {
     }).from(orders);
     const online = await this.presence.onlineDrivers();
     const [pending] = await this.db.select({ n: sql<number>`count(*)::int` }).from(drivers).where(eq(drivers.status, 'PENDING'));
+    // SuperTaxi/SUPERTAXI: показатели для сводки оператора
+    const yesterday = new Date(since.getTime() - 86400_000);
+    const [kpi] = await this.db.select({
+      clients: sql<number>`count(distinct ${orders.clientId})::int`,
+      inProgress: sql<number>`count(*) filter (where ${orders.status} in ('SEARCHING','ASSIGNED','ARRIVED','IN_PROGRESS','SCHEDULED'))::int`,
+      avgPickupMin: sql<number>`coalesce(round(avg(extract(epoch from (${orders.arrivedAt} - ${orders.assignedAt})) / 60) filter (where ${orders.arrivedAt} is not null and ${orders.assignedAt} is not null)::numeric, 1), 0)::float`,
+      avgTripKm: sql<number>`coalesce(round(avg(${orders.actualDistanceM}) filter (where ${orders.status}='COMPLETED' and ${orders.actualDistanceM} > 0)::numeric / 1000, 1), 0)::float`,
+    }).from(orders).where(gte(orders.createdAt, since));
+    const [prev] = await this.db.select({
+      total: sql<number>`count(*)::int`, clients: sql<number>`count(distinct ${orders.clientId})::int`,
+    }).from(orders).where(and(gte(orders.createdAt, yesterday), lte(orders.createdAt, new Date(Date.now() - 86400_000))));
+    const [rating] = await this.db.select({ r: sql<number>`coalesce(round(avg(${orders.clientRating})::numeric, 1), 0)::float` })
+      .from(orders).where(gte(orders.createdAt, new Date(Date.now() - 30 * 86400_000)));
+    const [approved] = await this.db.select({ n: sql<number>`count(*)::int` }).from(drivers).where(eq(drivers.status, 'APPROVED'));
+    const byHour = await this.db.select({ // часы по Ташкенту
+      hour: sql<number>`extract(hour from ${orders.createdAt} at time zone 'Asia/Tashkent')::int`, orders: sql<number>`count(*)::int`,
+    }).from(orders).where(gte(orders.createdAt, since)).groupBy(sql`1`).orderBy(sql`1`);
     return {
-      today, active,
-      drivers: { online: online.length, free: online.filter((d) => !d.busy).length, pendingApproval: pending.n },
+      today: { ...today, clients: kpi.clients, inProgress: kpi.inProgress, avgPickupMin: kpi.avgPickupMin, avgTripKm: kpi.avgTripKm },
+      // рост к тому же времени вчера, %
+      growth: {
+        orders: prev.total ? Math.round(((today.total - prev.total) / prev.total) * 100) : null,
+        clients: prev.clients ? Math.round(((kpi.clients - prev.clients) / prev.clients) * 100) : null,
+      },
+      rating30d: rating.r, byHour,
+      active,
+      drivers: { online: online.length, free: online.filter((d) => !d.busy).length, pendingApproval: pending.n, approved: approved.n },
     };
   }
 
@@ -529,7 +553,7 @@ class AdminController {
   }
 }
 
-@Module({ imports: [OrdersModule], controllers: [AdminController, PricingZonesController], providers: [BalanceCheckService] })
+@Module({ imports: [OrdersModule], controllers: [AdminController, PricingZonesController, SurchargesAdminController], providers: [BalanceCheckService] })
 export class AdminModule {}
 
 function range(from?: string, to?: string) {

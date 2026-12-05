@@ -1,9 +1,9 @@
 // Сборка представления заказа для клиента, водителя и админки + рассылка обновлений.
 import { Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DB, InjectDb } from '../common/infra';
-import { cars, drivers, orders, tariffs, users, Order } from '../db/schema';
+import { cars, drivers, orders, orderSurcharges, surchargeTypes, tariffs, users, Order } from '../db/schema';
 import { RealtimeService } from './realtime';
 
 const driverUser = alias(users, 'driver_user');
@@ -30,8 +30,16 @@ export class OrderViewService {
       .leftJoin(cars, eq(cars.driverId, drivers.id))
       .where(eq(orders.id, orderId));
     if (!row) return null;
+    // SuperTaxi: активные доплаты (багаж и др.) и текущая цена с ними
+    const surcharges = row.order.surchargesTotal > 0 || row.order.status === 'COMPLETED'
+      ? await this.db.select({ id: orderSurcharges.id, code: surchargeTypes.code, nameRu: surchargeTypes.nameRu, nameUz: surchargeTypes.nameUz, amount: orderSurcharges.amount })
+        .from(orderSurcharges).innerJoin(surchargeTypes, eq(surchargeTypes.id, orderSurcharges.surchargeTypeId))
+        .where(and(eq(orderSurcharges.orderId, orderId), isNull(orderSurcharges.removedAt)))
+      : [];
     return {
       ...row.order,
+      surcharges,
+      priceNow: row.order.finalPrice ?? row.order.estimatedPrice + row.order.surchargesTotal,
       tariff: row.tariff,
       client: row.client,
       driver: row.driver?.id ? { ...row.driver, ...row.driverUser, car: row.car } : null,

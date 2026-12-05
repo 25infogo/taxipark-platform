@@ -1,5 +1,5 @@
 // REST API заказов: клиент (/orders) и водитель (/driver).
-import { Body, Controller, Get, Injectable, Module, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Injectable, Module, Param, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min,
@@ -15,6 +15,7 @@ import { DispatchService } from '../core/dispatch.service';
 import { AuthService, AuthModule } from '../auth/auth.module';
 import { cars, drivers, driverTransactions, orderOffers, orders, users } from '../db/schema';
 import { OrdersService } from './orders.service';
+import { SurchargesService } from './surcharges.service';
 import { BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 
 class CreateOrderDto {
@@ -34,6 +35,7 @@ class CreateOrderDto {
   @IsOptional() @IsString() @MaxLength(60) passengerName?: string;
   @IsOptional() @Matches(/^\+998\d{9}$/, { message: 'Телефон пассажира в формате +998XXXXXXXXX' }) passengerPhone?: string;
 }
+class SurchargeDto { @IsString() @MaxLength(40) type: string; }
 class HomeDto {
   @IsBoolean() on: boolean;
   @IsNumber() lat: number; @IsNumber() lng: number;
@@ -106,6 +108,7 @@ class DriverController {
   constructor(
     private orders: OrdersService, private presence: PresenceService, private dispatch: DispatchService,
     private auth: AuthService, @InjectDb() private db: DB, private settings: SettingsService,
+    private surchargesSvc: SurchargesService,
   ) {}
 
   private id(u: JwtUser) {
@@ -183,6 +186,15 @@ class DriverController {
   @Post('orders/:id/arrived') arrived(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.arrived(this.id(u), id); }
   @Post('orders/:id/start') start(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.start(this.id(u), id); }
   @Post('orders/:id/complete') complete(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.complete(this.id(u), id); }
+
+  // SuperTaxi: доплаты (багаж и др.) — водитель отмечает кнопкой, сумма из тарифа
+  @Get('orders/:id/surcharges') surcharges(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.surchargesSvc.forDriver(this.id(u), id); }
+  @Post('orders/:id/surcharges') addSurcharge(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: SurchargeDto) {
+    return this.surchargesSvc.add(this.id(u), u.sub, id, dto.type);
+  }
+  @Delete('orders/:id/surcharges/:sid') removeSurcharge(@CurrentUser() u: JwtUser, @Param('id') id: string, @Param('sid') sid: string) {
+    return this.surchargesSvc.remove(this.id(u), u.sub, id, sid);
+  }
   @Post('orders/:id/cancel') cancel(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: CancelDto) {
     return this.orders.cancelByDriver(this.id(u), id, dto.reason);
   }
@@ -216,7 +228,7 @@ class OrdersScheduler {
 @Module({
   imports: [AuthModule],
   controllers: [ClientOrdersController, DriverController],
-  providers: [OrdersService, OrdersScheduler],
-  exports: [OrdersService],
+  providers: [OrdersService, OrdersScheduler, SurchargesService],
+  exports: [OrdersService, SurchargesService],
 })
 export class OrdersModule {}

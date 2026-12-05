@@ -34,6 +34,9 @@ class ClientState extends ChangeNotifier {
 
   // ---- активный заказ
   Order? order;
+  int? priceNow; // цена с надбавками водителя (order:price_changed)
+  String? priceNotice; // баннер «водитель добавил багаж»
+  String? takePriceNotice() { final n = priceNotice; priceNotice = null; return n; }
   double? driverLat, driverLng, driverHeading;
   RouteInfo? driverRoute; // маршрут машины к клиенту
   int? driverEtaMin;
@@ -48,6 +51,18 @@ class ClientState extends ChangeNotifier {
     await Future.wait([loadCards(), loadFavorites()]);
     _subs.add(rt.on('bonus:update').listen((_) async { me = await api.me(); notifyListeners(); }));
     _subs.add(rt.on('order:update').listen((d) => _onOrder(Order.fromJson(Map<String, dynamic>.from(d)))));
+    // надбавка водителя (багаж и т. п.): клиент видит новую цену сразу, подтверждать не нужно
+    _subs.add(rt.on('order:price_changed').listen((d) {
+      final m = Map<String, dynamic>.from(d);
+      if (order == null || m['orderId'] != order!.id) return;
+      final sc = m['surcharge'] is Map ? Map<String, dynamic>.from(m['surcharge']) : const <String, dynamic>{};
+      priceNow = (m['priceNow'] as num?)?.toInt();
+      final name = (Lang.code == 'uz' ? sc['nameUz'] : sc['nameRu']) ?? t('Надбавка');
+      priceNotice = m['reason'] == 'surcharge_removed'
+          ? t('Надбавка «{p0}» снята. Новая цена: {p1}', {'p0': name, 'p1': sum(priceNow ?? 0)})
+          : t('Водитель добавил «{p0}» +{p1}. Новая цена: {p2}', {'p0': name, 'p1': sum((sc['amount'] as num?)?.toInt() ?? 0), 'p2': sum(priceNow ?? 0)});
+      notifyListeners();
+    }));
     _subs.add(rt.on('driver:location').listen((d) => _onDriverLocation(Map<String, dynamic>.from(d))));
     // после переподключения сокета — синхронизируемся с сервером (могли пропустить события)
     rt.connected.addListener(() {
@@ -77,6 +92,8 @@ class ClientState extends ChangeNotifier {
     if (o.status == OrderStatus.SCHEDULED) return; // предзаказы показываются в истории, а не на карте
     // событие по другому заказу, пока текущий ещё не закрыт (например, пришло обновление старого) — игнорируем
     if (order != null && order!.id != o.id && order!.status.isActive && !o.status.isActive) return;
+    if (order?.id != o.id) priceNow = null;
+    if (o.priceNow != null) priceNow = o.priceNow;
     order = o;
     if (o.driver?.lat != null && driverLat == null) {
       driverLat = o.driver!.lat;

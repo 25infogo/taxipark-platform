@@ -350,7 +350,7 @@ class DriverState extends ChangeNotifier {
             // foreground service: Android не остановит передачу координат в фоне
             foregroundNotificationConfig: ForegroundNotificationConfig(
               notificationTitle: t('Вы на линии'),
-              notificationText: t('TaxiPark передаёт геопозицию для получения заказов'),
+              notificationText: t('SuperTaxi передаёт геопозицию для получения заказов'),
               enableWakeLock: true,
               setOngoing: true,
             ),

@@ -88,7 +88,7 @@ export default function TelegramBot() {
             <div className="form">
               <ol className="howto">
                 <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> и отправьте <code>/newbot</code>.</li>
-                <li>Введите название (например, «TaxiPark Водитель») и имя бота, оканчивающееся на <code>bot</code>.</li>
+                <li>Введите название (например, «SuperTaxi Водитель») и имя бота, оканчивающееся на <code>bot</code>.</li>
                 <li>Скопируйте токен вида <code>123456789:AAF…</code> и вставьте ниже.</li>
               </ol>
               <label>Токен бота<input value={token} onChange={(e) => setToken(e.target.value)} placeholder="123456789:AAH…" autoComplete="off" /></label>

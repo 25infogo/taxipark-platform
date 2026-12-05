@@ -88,13 +88,13 @@ description: "Задачи на расхождения спецификации 
 
 **Dependencies**: Phase 4 (суммы доплат в тарифах).
 
-- [ ] T032 [SUR] E2E-скрипт `backend/scripts/e2e-surcharges.ts`: сумма только из тарифа; только ARRIVED/IN_PROGRESS; повтор → `SURCHARGE_EXISTS`; снятие до завершения; итог и комиссия включают доплату; снятие оператором после завершения со сторно
-- [ ] T033 [SUR] Сервис доплат и эндпоинты водителя `/driver/orders/:id/surcharges`, `/driver/surcharge-types` в `backend/src/orders/surcharges.service.ts` и контроллере `driver` в `orders.module.ts`
-- [ ] T034 [SUR] Событие `order:price_changed` и push клиенту RU/UZ; `surcharges[]` и `priceBreakdown` в `order-view.service.ts`
-- [ ] T035 [SUR] Снятие доплаты оператором `DELETE /admin/orders/:id/surcharges/:sid` с причиной, пересчётом и сторно в `backend/src/admin/admin.module.ts`
-- [ ] T036 [SUR] Кнопка «Багаж» (вкл/выкл, сумма, текущая цена) на экране заказа `mobile/driver_app/lib/screens/home_screen.dart`, офлайн-очередь как у «На месте»
-- [ ] T037 [SUR] Баннер «Добавлена доплата: Багаж +N сум» и обновление цены у клиента в `mobile/client_app/lib/screens/order_panels.dart`
-- [ ] T038 [P] [SUR] Доплаты в карточке заказа панели `admin/src/pages/Orders.tsx`; справочник видов доплат в разделе тарифов
+- [x] T032 [SUR] E2E-скрипт `backend/scripts/e2e-surcharges.ts`: сумма только из тарифа; только ARRIVED/IN_PROGRESS; повтор → `SURCHARGE_EXISTS`; снятие до завершения; итог и комиссия включают доплату; снятие оператором после завершения со сторно
+- [x] T033 [SUR] Сервис доплат и эндпоинты водителя `/driver/orders/:id/surcharges`, `/driver/surcharge-types` в `backend/src/orders/surcharges.service.ts` и контроллере `driver` в `orders.module.ts`
+- [x] T034 [SUR] Событие `order:price_changed` и push клиенту RU/UZ; `surcharges[]` и `priceBreakdown` в `order-view.service.ts`
+- [x] T035 [SUR] Снятие доплаты оператором `DELETE /admin/orders/:id/surcharges/:sid` с причиной, пересчётом и сторно в `backend/src/admin/admin.module.ts`
+- [x] T036 [SUR] Кнопка «Багаж» (вкл/выкл, сумма, текущая цена) на экране заказа `mobile/driver_app/lib/screens/home_screen.dart`, офлайн-очередь как у «На месте» — *реализовано без офлайн-очереди: без связи водитель видит ошибку и нажимает повторно; виды доплат приходят в `GET /driver/orders/:id/surcharges` (отдельный `/driver/surcharge-types` не нужен)*
+- [x] T037 [SUR] Баннер «Добавлена доплата: Багаж +N сум» и обновление цены у клиента в `mobile/client_app/lib/screens/order_panels.dart`
+- [x] T038 [P] [SUR] Доплаты в карточке заказа панели `admin/src/pages/Orders.tsx`; справочник видов доплат в разделе тарифов
 
 ---
 

@@ -185,6 +185,8 @@ export default function PricingZones() {
         </Card>
       </div>
 
+      <SurchargesCard zones={zones ?? []} zt={zt ?? []} isAdmin={isAdmin} />
+
       <Card title="Тарифы ценовых зон">
         <p className="muted">В зоне — фиксированная цена поездки. «За км вне зоны» — доплата за каждый километр пути за границей зоны.
           В строке «Вне ценовых зон»: цена подачи + цена за каждый км всего маршрута. Ожидание и комиссия — из тарифа класса.<br />В каждой ячейке сверху вниз: цена · за км · ночной коэффициент (23:00–06:00).</p>
@@ -219,5 +221,49 @@ function TariffCell({ t, fallback, disabled, onSave }: { t?: any; fallback: bool
       {changed && !disabled && <button disabled={!v.zoneFare || v.outsidePerKm === ''}
         onClick={() => onSave({ zoneFare: Number(v.zoneFare), outsidePerKm: Number(v.outsidePerKm), nightCoef: Number(v.nightCoef) || 1 })}>Сохранить</button>}
     </div>
+  );
+}
+
+/** Доплаты к поездке (FR-030–FR-032): сумма каждого вида для тарифов по счётчику и для тарифов зон. Водитель только отмечает. */
+function SurchargesCard({ zones, zt, isAdmin }: { zones: any[]; zt: any[]; isAdmin: boolean }) {
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api('/admin/surcharge-types'), []);
+  const { data: classTariffs } = useAsync(() => api<any[]>('/admin/tariffs'), []);
+  if (!data || !classTariffs) return null;
+  const zoneName = (id: string | null) => (id ? zones.find((z) => z.id === id)?.nameRu ?? 'зона' : 'Вне ценовых зон');
+  const save = async (body: any) => {
+    try { await api('/admin/surcharge-amounts', { method: 'POST', body }); toast.ok('Сумма доплаты сохранена'); reload(); } catch (e) { toast.err(e); }
+  };
+  const Amount = ({ value, onSave }: { value: number | undefined; onSave: (v: number | null) => void }) => {
+    const [v, setV] = useState(value ?? '');
+    return <input type="number" min={0} step={500} placeholder="нет" value={v} disabled={!isAdmin} style={{ width: 100 }}
+      onChange={(e) => setV(e.target.value)} onBlur={() => String(v) !== String(value ?? '') && onSave(v === '' ? null : Number(v))} />;
+  };
+  return (
+    <Card title="Доплаты к поездке (багаж и др.)">
+      {toast.node}
+      <p className="muted">Водитель отмечает доплату кнопкой в приложении — сумма берётся только отсюда. Пусто — доплата для тарифа не действует.</p>
+      {data.types.filter((t: any) => t.active).map((t: any) => (
+        <div key={t.id} style={{ marginBottom: 12 }}>
+          <h4 style={{ margin: '6px 0' }}>{t.nameRu} / {t.nameUz}</h4>
+          <div className="actions" style={{ marginTop: 0 }}>
+            <span className="muted">По счётчику:</span>
+            {classTariffs.filter((c) => c.active).map((c) => (
+              <label key={c.id} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>{CLASS_LABEL[c.carClass] ?? c.name}
+                <Amount value={data.meter.find((m: any) => m.tariffId === c.id && m.surchargeTypeId === t.id)?.amount}
+                  onSave={(amount) => save({ tariffId: c.id, surchargeTypeId: t.id, amount })} /></label>
+            ))}
+          </div>
+          {zt.length > 0 && <div className="actions">
+            <span className="muted">Ценовые зоны:</span>
+            {zt.map((z) => (
+              <label key={z.id} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>{zoneName(z.pricingZoneId)} · {CLASS_LABEL[z.carClass]}
+                <Amount value={data.zone.find((m: any) => m.zoneTariffId === z.id && m.surchargeTypeId === t.id)?.amount}
+                  onSave={(amount) => save({ zoneTariffId: z.id, surchargeTypeId: t.id, amount })} /></label>
+            ))}
+          </div>}
+        </div>
+      ))}
+    </Card>
   );
 }

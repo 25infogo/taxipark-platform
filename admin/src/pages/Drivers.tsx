@@ -143,7 +143,7 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
       </div>
       {lineTooSmall && <p style={{ color: '#dc2626', margin: '4px 0' }}>Городские линии — только машины на {lineMin}+ пассажирских мест (у этой машины {seats}). Порог меняется в «Настройках».</p>}
       <p className="muted">Заказы разделены: такси видят только водители с услугой «Такси», заявки межгорода — только водители «Межгорода», линии — только {lineMin}-местные машины.
-        Межгород и линия работают в отдельном приложении «TaxiPark Маршрут». Места — без водителя; место 1 — переднее.</p>
+        Межгород и линия работают в отдельном приложении «SuperTaxi Маршрут». Места — без водителя; место 1 — переднее.</p>
       <h4>Лицензия на такси</h4>
       <div className="actions">
         <span className={`lic ${LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].cls}`}>{LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].label}</span>

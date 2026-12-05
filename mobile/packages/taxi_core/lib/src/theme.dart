@@ -2,15 +2,86 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'i18n.dart';
 
-/// Фирменный стиль: жёлтый акцент и тёмный текст — привычная для такси схема.
+/// Фирменный стиль SUPERTAXI QOROVULBOZOR: жёлтый — бренд и главная кнопка клиента, зелёный — действия водителя,
+/// синий — «вы здесь» и маршрут клиента. Приложение водителя — тёмное (buildDriverTheme).
 class AppColors {
-  static const accent = Color(0xFFFFD400);
-  static const accentDark = Color(0xFFE6BF00);
-  static const ink = Color(0xFF21201F);
-  static const muted = Color(0xFF8C8C8C);
-  static const surface = Color(0xFFF5F4F2);
-  static const success = Color(0xFF2E9E44);
+  static const accent = Color(0xFFFFC400);
+  static const accentDark = Color(0xFFE6A800);
+  static const ink = Color(0xFF16181D);
+  static const muted = Color(0xFF8A8F98);
+  static const surface = Color(0xFFF3F4F6);
+  static const success = Color(0xFF22C55E);
   static const danger = Color(0xFFE5402F);
+  static const route = Color(0xFF1E6BFF);
+  // тёмная тема водителя
+  static const night = Color(0xFF0E1116);
+  static const nightCard = Color(0xFF1A1F27);
+  static const nightLine = Color(0xFF2A313C);
+}
+
+/// Логотип: такси + «SUPERTAXI» + жёлтая плашка «QOROVULBOZOR». [dark] — для тёмного фона.
+class BrandLogo extends StatelessWidget {
+  final bool dark;
+  final double scale;
+  const BrandLogo({super.key, this.dark = false, this.scale = 1});
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.local_taxi, color: AppColors.accent, size: 34 * scale),
+        SizedBox(width: 6 * scale),
+        Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('SUPERTAXI', style: TextStyle(fontSize: 22 * scale, height: 1, fontWeight: FontWeight.w900, fontStyle: FontStyle.italic,
+              letterSpacing: .5, color: dark ? Colors.white : AppColors.ink)),
+          SizedBox(height: 3 * scale),
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: 6 * scale, vertical: 2 * scale),
+            decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(6 * scale)),
+            child: Text('QOROVULBOZOR', style: TextStyle(fontSize: 10.5 * scale, height: 1.1, fontWeight: FontWeight.w900,
+                fontStyle: FontStyle.italic, letterSpacing: .4, color: AppColors.ink)),
+          ),
+        ]),
+      ]);
+}
+
+/// Тёмная тема приложения водителя (макет SUPERTAXI): тёмные карточки, зелёные кнопки действий.
+ThemeData buildDriverTheme() {
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: ColorScheme.fromSeed(seedColor: AppColors.success, brightness: Brightness.dark,
+        primary: AppColors.success, secondary: AppColors.accent, surface: AppColors.nightCard),
+    scaffoldBackgroundColor: AppColors.night,
+    cardColor: AppColors.nightCard,
+    canvasColor: AppColors.nightCard,
+  );
+  return base.copyWith(
+    appBarTheme: const AppBarTheme(backgroundColor: AppColors.night, foregroundColor: Colors.white, elevation: 0, centerTitle: false),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: AppColors.nightCard,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.success,
+        foregroundColor: Colors.white,
+        minimumSize: const Size.fromHeight(58),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white,
+        minimumSize: const Size.fromHeight(52),
+        side: const BorderSide(color: AppColors.nightLine),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: AppColors.nightCard),
+    dialogTheme: const DialogThemeData(backgroundColor: AppColors.nightCard),
+  );
 }
 
 ThemeData buildTheme() {
@@ -18,6 +89,7 @@ ThemeData buildTheme() {
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(seedColor: AppColors.accent, primary: AppColors.ink, secondary: AppColors.accent),
     scaffoldBackgroundColor: Colors.white,
+    cardColor: Colors.white,
   );
   return base.copyWith(
     appBarTheme: const AppBarTheme(backgroundColor: Colors.white, foregroundColor: AppColors.ink, elevation: 0, centerTitle: false),
@@ -31,10 +103,10 @@ ThemeData buildTheme() {
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.accent,
         foregroundColor: AppColors.ink,
-        minimumSize: const Size.fromHeight(56),
+        minimumSize: const Size.fromHeight(58),
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -65,10 +137,10 @@ class BottomPanel extends StatelessWidget {
   const BottomPanel({super.key, required this.child});
   @override
   Widget build(BuildContext context) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          boxShadow: [BoxShadow(color: Color(0x22000000), blurRadius: 16, offset: Offset(0, -2))],
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 16, offset: Offset(0, -2))],
         ),
         padding: EdgeInsets.fromLTRB(16, 10, 16, 16 + MediaQuery.of(context).padding.bottom),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -125,8 +197,8 @@ class RouteLine extends StatelessWidget {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _row(AppColors.accent, from),
         if (to != null) ...[
-          Padding(padding: const EdgeInsets.only(left: 5), child: Container(width: 2, height: 14, color: const Color(0xFFDDDDDD))),
-          _row(AppColors.ink, to!),
+          Padding(padding: const EdgeInsets.only(left: 5), child: Container(width: 2, height: 14, color: Theme.of(context).dividerColor)),
+          _row(Theme.of(context).brightness == Brightness.dark ? AppColors.success : AppColors.ink, to!),
         ],
       ]);
   Widget _row(Color c, String text) => Row(children: [

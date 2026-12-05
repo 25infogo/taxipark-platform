@@ -71,6 +71,8 @@ class Order {
   final int estDistanceM, estDurationS, estimatedPrice;
   final double surge;
   final int? finalPrice, toPay, commission;
+  /// Цена с надбавками водителя (багаж и т. п.), пока поездка не завершена.
+  final int? priceNow;
   final int discount, bonusUsed, waitPaidMin, tips;
   final String paymentMethod, paymentStatus;
   final String tariffName;
@@ -102,6 +104,7 @@ class Order {
         estimatedPrice = _i(j['estimatedPrice']),
         surge = _d(j['surge'] ?? 1),
         finalPrice = j['finalPrice'] == null ? null : _i(j['finalPrice']),
+        priceNow = j['priceNow'] == null ? null : _i(j['priceNow']),
         toPay = j['toPay'] == null ? null : _i(j['toPay']),
         commission = j['commission'] == null ? null : _i(j['commission']),
         discount = _i(j['discount']),

@@ -75,11 +75,11 @@ export const DEFAULT_SETTINGS = {
   // --- SMS
   smsProvider: '',                            // '' — из SMS_PROVIDER; gateway — свои телефоны; eskiz; console
   smsFallbackEskiz: false,                    // если телефоны недоступны или не смогли отправить — отправить через Eskiz
-  smsOtpText: 'TaxiPark: kod podtverzhdeniya {code}. Nikomu ne soobshchayte.',
+  smsOtpText: 'SuperTaxi: kod podtverzhdeniya {code}. Nikomu ne soobshchayte.',
   smsOnAssign: true,                          // SMS клиенту, когда водитель взял заказ
-  smsAssignText: 'TaxiPark: к вам едет {car}, {plate}. Подача ~{eta} мин. Водитель {driver} {driverPhone} {link}',
+  smsAssignText: 'SuperTaxi: к вам едет {car}, {plate}. Подача ~{eta} мин. Водитель {driver} {driverPhone} {link}',
   smsOnArrive: false,                         // SMS клиенту, когда водитель на месте
-  smsArriveText: 'TaxiPark: вас ожидает {car}, {plate}. Водитель {driver} {driverPhone}',
+  smsArriveText: 'SuperTaxi: вас ожидает {car}, {plate}. Водитель {driver} {driverPhone}',
   // --- лицензия на такси
   lineMinSeats: 7,                          // городские линии — только машины с таким числом пассажирских мест и больше
   requireTaxiLicense: true,                  // не выпускать на линию без действующей лицензии, подтверждённой оператором

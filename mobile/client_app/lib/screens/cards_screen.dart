@@ -1,6 +1,6 @@
 // Привязка карты через Payme Subscribe API.
 // Номер карты отправляется напрямую в Payme (cards.create → cards.get_verify_code → cards.verify);
-// на сервер TaxiPark передаётся только токен карты. Это требование PCI DSS: номер карты у нас не хранится.
+// на сервер SuperTaxi передаётся только токен карты. Это требование PCI DSS: номер карты у нас не хранится.
 //   --dart-define=PAYME_MERCHANT_ID=...   --dart-define=PAYME_API=https://checkout.paycom.uz/api
 //   --dart-define=PAYME_MOCK=true — эмуляция для разработки (код подтверждения 666666)
 import 'package:dio/dio.dart';
@@ -125,7 +125,7 @@ class _AddCardScreenState extends State<AddCardScreen> {
                 decoration: InputDecoration(labelText: t('Срок действия (ММ/ГГ)')),
               ),
               const SizedBox(height: 8),
-              Text(t('Данные карты передаются напрямую в Payme и не хранятся в TaxiPark.'),
+              Text(t('Данные карты передаются напрямую в Payme и не хранятся в SuperTaxi.'),
                   style: const TextStyle(color: AppColors.muted, fontSize: 12)),
             ] else ...[
               Text('${t('Код отправлен на номер, привязанный к карте')}: $_phone'),

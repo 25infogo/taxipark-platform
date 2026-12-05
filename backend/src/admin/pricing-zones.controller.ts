@@ -12,8 +12,9 @@ import { DB, InjectDb } from '../common/infra';
 import { inPolygon } from '../common/geo';
 import { PricingService } from '../billing/billing.module';
 import {
-  carClassEnum, pricingZones, serviceZones, tariffs, zoneTariffs, zoneTariffSurcharges, CarClass,
+  carClassEnum, pricingZones, serviceZones, surchargeTypes, tariffs, tariffSurcharges, zoneTariffs, zoneTariffSurcharges, CarClass,
 } from '../db/schema';
+import { SurchargesService } from '../orders/surcharges.service';
 
 type Poly = [number, number][];
 
@@ -215,5 +216,74 @@ export class PricingZonesController {
     const zone = await this.pricing.zoneEffect(pts[0], pts[pts.length - 1]);
     const q = await this.pricing.zoneQuote(t, pts[0], route, true, 1, zone.extra);
     return { route: { distanceM: route.distanceM, source: route.source, line: route.line }, quote: q };
+  }
+}
+
+// ================================================ SuperTaxi 001 (FR-030–FR-032): виды доплат и их суммы
+class SurchargeTypeDto {
+  @IsOptional() @IsString() @MaxLength(40) code?: string;
+  @IsOptional() @IsString() @MaxLength(60) nameRu?: string;
+  @IsOptional() @IsString() @MaxLength(60) nameUz?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsInt() sort?: number;
+}
+class SurchargeAmountDto {
+  /** тариф класса (режим счётчика) или тариф зоны (режим ценовых зон) — одно из двух */
+  @IsOptional() @IsString() tariffId?: string;
+  @IsOptional() @IsString() zoneTariffId?: string;
+  @IsString() surchargeTypeId: string;
+  /** null — доплата для этого тарифа не действует */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) amount?: number | null;
+}
+class RemoveSurchargeDto { @IsString() @MaxLength(300) reason: string; }
+
+@Controller('admin')
+export class SurchargesAdminController {
+  constructor(@InjectDb() private db: DB, private surcharges: SurchargesService) {}
+
+  @Get('surcharge-types') @Auth('ADMIN', 'DISPATCHER')
+  async types() {
+    const types = await this.db.select().from(surchargeTypes).orderBy(asc(surchargeTypes.sort));
+    const meter = await this.db.select().from(tariffSurcharges);
+    const zone = await this.db.select().from(zoneTariffSurcharges);
+    return { types, meter, zone };
+  }
+
+  @Post('surcharge-types') @Auth('ADMIN')
+  async addType(@Body() dto: SurchargeTypeDto) {
+    if (!dto.code || !/^[a-z_]{2,40}$/.test(dto.code) || !dto.nameRu || !dto.nameUz) {
+      throw new BadRequestException('Код (латиница, например child_seat) и названия на русском и узбекском обязательны');
+    }
+    const [t] = await this.db.insert(surchargeTypes).values({ code: dto.code, nameRu: dto.nameRu, nameUz: dto.nameUz, sort: dto.sort ?? 10 }).returning();
+    return t;
+  }
+
+  @Patch('surcharge-types/:id') @Auth('ADMIN')
+  async patchType(@Param('id') id: string, @Body() dto: SurchargeTypeDto) {
+    const { code: _code, ...rest } = dto;
+    const patch = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+    const [t] = await this.db.update(surchargeTypes).set(patch).where(eq(surchargeTypes.id, id)).returning();
+    if (!t) throw new NotFoundException('Вид доплаты не найден');
+    return t;
+  }
+
+  /** Сумма доплаты в тарифе. Для тарифа зоны действует на текущую версию и переходит в следующие. */
+  @Post('surcharge-amounts') @Auth('ADMIN')
+  async setAmount(@Body() dto: SurchargeAmountDto) {
+    if (!!dto.tariffId === !!dto.zoneTariffId) throw new BadRequestException('Укажите tariffId или zoneTariffId');
+    if (dto.tariffId) {
+      await this.db.delete(tariffSurcharges).where(and(eq(tariffSurcharges.tariffId, dto.tariffId), eq(tariffSurcharges.surchargeTypeId, dto.surchargeTypeId)));
+      if (dto.amount !== null && dto.amount !== undefined) await this.db.insert(tariffSurcharges).values({ tariffId: dto.tariffId, surchargeTypeId: dto.surchargeTypeId, amount: dto.amount });
+    } else {
+      await this.db.delete(zoneTariffSurcharges).where(and(eq(zoneTariffSurcharges.zoneTariffId, dto.zoneTariffId!), eq(zoneTariffSurcharges.surchargeTypeId, dto.surchargeTypeId)));
+      if (dto.amount !== null && dto.amount !== undefined) await this.db.insert(zoneTariffSurcharges).values({ zoneTariffId: dto.zoneTariffId!, surchargeTypeId: dto.surchargeTypeId, amount: dto.amount });
+    }
+    return { ok: true };
+  }
+
+  @Delete('orders/:id/surcharges/:sid') @Auth('ADMIN', 'DISPATCHER')
+  remove(@CurrentUser() u: JwtUser, @Param('id') id: string, @Param('sid') sid: string, @Body() dto: RemoveSurchargeDto) {
+    if (!dto.reason || dto.reason.trim().length < 3) throw new BadRequestException('Укажите причину снятия доплаты');
+    return this.surcharges.adminRemove(id, sid, u.sub, dto.reason.trim());
   }
 }

@@ -24,6 +24,13 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
         <div>Тариф</div><div>{o.tariff?.name} · ×{o.surge}</div>
         <div>Оценка</div><div>{fmt.sum(o.estimatedPrice)} · {(o.estDistanceM / 1000).toFixed(1)} км</div>
         {o.finalPrice != null && <><div>Итог</div><div>{fmt.sum(o.finalPrice)} · скидка {fmt.sum(o.discount)} · бонусы {fmt.sum(o.bonusUsed)} · к оплате {fmt.sum(o.toPay)} · комиссия {fmt.sum(o.commission)}</div></>}
+        {o.priceBreakdown?.mode === 'ZONE' && <><div>Цена по зоне</div><div>{o.priceBreakdown.zoneName ?? 'Вне ценовых зон'}: {fmt.sum(o.priceBreakdown.zoneFare)}{o.priceBreakdown.outsideKm ? ` · вне зоны ${o.priceBreakdown.outsideKm} км: +${fmt.sum(o.priceBreakdown.outsideAmount)}` : ''}</div></>}
+        {(o.surcharges ?? []).length > 0 && <><div>Доплаты</div><div>{o.surcharges.map((x: any) => (
+          <span key={x.id} style={{ marginRight: 10 }}>{x.nameRu} +{fmt.sum(x.amount)}{' '}
+            <button className="ghost" onClick={() => {
+              const reason = prompt(`Причина снятия доплаты «${x.nameRu}» (обязательно)`);
+              if (reason !== null) act(() => api(`/admin/orders/${o.id}/surcharges/${x.id}`, { method: 'DELETE', body: { reason } }), 'Доплата снята, итог и комиссия пересчитаны');
+            }}>снять</button></span>))}</div></>}
         <div>Оплата</div><div>{o.paymentMethod} · {o.paymentStatus}</div>
         <div>Водитель</div><div>{o.driver ? `${o.driver.name} · ${o.driver.phone} · ${o.driver.car?.brand ?? ''} ${o.driver.car?.plate ?? ''}` : '—'}</div>
         <div>Время</div><div>создан {fmt.dt(o.createdAt)}{o.scheduledAt ? ` · подача ${fmt.dt(o.scheduledAt)}` : ''}{o.completedAt ? ` · завершён ${fmt.dt(o.completedAt)}` : ''}</div>
