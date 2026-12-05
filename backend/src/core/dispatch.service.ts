@@ -149,7 +149,13 @@ export class DispatchService implements OnModuleInit {
         this.rt.toAir('air:changed', { orderId, action: 'add' });
       }
 
-      if (elapsed > s.maxSearchSec) {
+      // FR-012: при включённой автоотмене поиск идёт до неё (сигнал оператору и отмену делает NoDriversWatch);
+      // после каждого круга maxSearchSec отказавшиеся водители снова получают предложение
+      if (elapsed > s.maxSearchSec && s.noDriversAutoCancelSec > 0) {
+        const cycle = String(Math.floor(elapsed / s.maxSearchSec));
+        if ((await this.redis.getset(`order:${orderId}:cycle`, cycle)) !== cycle) await this.redis.del(`order:${orderId}:tried`);
+        await this.redis.expire(`order:${orderId}:cycle`, 3600);
+      } else if (elapsed > s.maxSearchSec) {
         const pending = await this.db.select({ id: orderOffers.id }).from(orderOffers)
           .where(and(eq(orderOffers.orderId, orderId), eq(orderOffers.status, 'SENT')));
         if (pending.length) return this.schedule(orderId, 3000);

@@ -200,7 +200,7 @@ async function main() {
   catch (e: any) { ok(e.status === 400, 'повторно оценить нельзя'); }
 
   console.log('\n10. Отказ водителя → заказ уходит в NO_DRIVERS; отмена клиентом');
-  await call('PUT', '/admin/settings', { maxSearchSec: 8 }, admin.accessToken);
+  await call('PUT', '/admin/settings', { maxSearchSec: 8, noDriversAutoCancelSec: 0 }, admin.accessToken);
   ds.s.emit('driver:location', { lat: 39.7760, lng: 64.4300 }); await sleep(300);
   const o2 = await call('POST', '/orders', { from: FROM, to: TO, tariffId: eco.tariffId, paymentMethod: 'CASH' }, client.accessToken);
   await ds.wait('offer:new', (d) => d.order.id === o2.id);
@@ -213,7 +213,7 @@ async function main() {
   ok(true, 'диспетчер вручную назначил водителя');
   const c2 = await call('POST', `/orders/${o2.id}/cancel`, { reason: 'Передумал' }, client.accessToken);
   ok(c2.status === 'CANCELLED' && !c2.toPay, 'клиент отменил (наличные — без штрафа)');
-  await call('PUT', '/admin/settings', { maxSearchSec: 240 }, admin.accessToken);
+  await call('PUT', '/admin/settings', { maxSearchSec: 240, noDriversAutoCancelSec: 600 }, admin.accessToken);
   const st = online.length; void st;
 
   console.log('\n11. Предзаказ');

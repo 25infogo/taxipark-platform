@@ -19,6 +19,7 @@ import { PresenceService } from '../core/presence.service';
 import { DispatchService } from '../core/dispatch.service';
 import { OrdersModule } from '../orders/orders.module';
 import { OrdersService } from '../orders/orders.service';
+import { NoDriversWatch } from '../orders/no-drivers.service';
 import { PushService } from '../notifications/notifications';
 import { PricingZonesController, SurchargesAdminController } from './pricing-zones.controller';
 import {
@@ -140,7 +141,7 @@ export class BalanceCheckService {
 @Auth('ADMIN', 'DISPATCHER')
 class AdminController {
   constructor(
-    @InjectDb() private db: DB, private orders: OrdersService, private dispatch: DispatchService,
+    @InjectDb() private db: DB, private orders: OrdersService, private dispatch: DispatchService, private noDrivers: NoDriversWatch,
     private presence: PresenceService, private wallet: WalletService, private settings: SettingsService,
     private pricing: PricingService, private rt: RealtimeService, private push: PushService,
     private balanceCheck: BalanceCheckService,
@@ -356,6 +357,9 @@ class AdminController {
   }
 
   @Get('drivers/online') online() { return this.presence.onlineDrivers(); }
+
+  /** FR-012: заказы, которые ждут машину дольше порога, — полоса сигнала в панели. */
+  @Get('orders-waiting') ordersWaiting() { return this.noDrivers.waiting(); }
 
   /** Пополнения балансов водителей (картой Click/Payme и оператором) за период — раздел «Пополнения». */
   @Get('topups')

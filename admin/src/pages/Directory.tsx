@@ -204,7 +204,11 @@ export function Promo() {
 const SETTINGS_META: Record<string, string> = {
   searchRadiiM: 'Радиусы поиска, м (через запятую)',
   offerTimeoutSec: 'Время на принятие заказа, сек',
-  maxSearchSec: 'Максимальное время поиска, сек',
+  maxSearchSec: 'Круг поиска, сек (после — отказавшие водители получают заказ снова)',
+  noDriversAlertSec: 'Сигнал оператору: заказ без водителя дольше, сек',
+  noDriversAutoCancelSec: 'Автоотмена после сигнала через, сек (0 — выкл.)',
+  supportPhone: 'Телефон диспетчерской для SMS клиентам',
+  smsNoDriversText: 'SMS клиенту при автоотмене ({number}, {phone})',
   driversPerRound: 'Водителей в одном раунде',
   preorderLeadMin: 'Начинать поиск предзаказа за, мин',
   cashbackPercent: 'Кэшбэк бонусами, %',

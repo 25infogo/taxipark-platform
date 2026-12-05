@@ -113,7 +113,7 @@ description: "Задачи на расхождения спецификации 
 
 ## Phase 7: [OPS] Поиск без водителя (FR-012)
 
-- [ ] T045 [OPS] В `backend/src/core/dispatch.service.ts`: через `noDriversAlertSec` — событие `order:alert` оператору (поиск продолжается); через ещё `noDriversAutoCancelSec` без назначения — отмена `SYSTEM` с push/SMS клиенту; сигнал в `admin/src/pages/Alerts.tsx`; проверка в `e2e-v2.ts`
+- [x] T045 [OPS] В `backend/src/core/dispatch.service.ts`: через `noDriversAlertSec` — событие `order:alert` оператору (поиск продолжается); через ещё `noDriversAutoCancelSec` без назначения — отмена `SYSTEM` с push/SMS клиенту; сигнал в `admin/src/pages/Alerts.tsx`; проверка в `e2e-v2.ts` — *реализовано в `backend/src/orders/no-drivers.service.ts` (проверка раз в 5 с), полоса «Нет машины» с таймером автоотмены и кнопкой «Назначить водителя» в `Alerts.tsx`, SMS по шаблону `smsNoDriversText`; отдельный сценарий `e2e-no-drivers.ts` (12 проверок); `noDriversAutoCancelSec = 0` возвращает старое поведение NO_DRIVERS*
 
 ---
 

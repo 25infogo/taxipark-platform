@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { geocode } from '../maps';
 import { api, fmt, realtime } from '../api';
 import { Modal, useAsync, useToast } from '../ui';
+import { OrderModal } from './Orders';
 
 /** Короткий звуковой сигнал (Web Audio) — без файлов. */
 export function beep(times = 1, freq = 880) {
@@ -80,7 +81,26 @@ export function CallCard({ card, onClose }: { card: any; onClose: () => void }) 
 export function GlobalAlerts() {
   const [call, setCall] = useState<any | null>(null);
   const [sos, setSos] = useState<any[]>([]);
+  const [waiting, setWaiting] = useState<any[]>([]); // FR-012: заказы без водителя
+  const [openOrder, setOpenOrder] = useState<string | null>(null);
+  const [, tick] = useState(0);
   const toast = useToast();
+
+  useEffect(() => {
+    api<any[]>('/admin/orders-waiting').then((l) => setWaiting(l.map((w) => ({ ...w, _at: Date.now() })))).catch(() => null);
+    const s = realtime();
+    const onAlert = (w: any) => { beep(3, 520); setWaiting((list) => [{ ...w, _at: Date.now() }, ...list.filter((x) => x.orderId !== w.orderId)]); };
+    const onUpd = (o: any) => { if (o?.id && !['SEARCHING', 'NO_DRIVERS'].includes(o.status)) setWaiting((list) => list.filter((x) => x.orderId !== o.id)); };
+    const onClosed = (x: any) => setWaiting((list) => list.filter((w) => w.orderId !== x.orderId));
+    s.on('order:alert', onAlert); s.on('order:update', onUpd); s.on('order:alert:closed', onClosed);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => { s.off('order:alert', onAlert); s.off('order:update', onUpd); s.off('order:alert:closed', onClosed); clearInterval(t); };
+  }, []);
+  const left = (iso: string | null) => {
+    if (!iso) return null;
+    const sec = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 1000));
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     const s = realtime();
@@ -114,6 +134,19 @@ export function GlobalAlerts() {
           ))}
         </div>
       )}
+      {waiting.length > 0 && (
+        <div className="sos-bar">
+          {waiting.map((w) => (
+            <div key={w.orderId} className="wait-item">
+              <b>Нет машины</b> · заказ №{w.number} ждёт {Math.max(1, Math.round(((w.waitingSec ?? 0) + (Date.now() - w._at) / 1000) / 60))} мин · {w.fromAddress} · {w.clientPhone}
+              {w.autoCancelAt && <span> · автоотмена через <b>{left(w.autoCancelAt)}</b></span>}
+              <button onClick={() => setOpenOrder(w.orderId)}>Назначить водителя</button>
+              <button className="secondary" onClick={() => setWaiting((list) => list.filter((x) => x.orderId !== w.orderId))}>Скрыть</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {openOrder && <OrderModal id={openOrder} onClose={() => setOpenOrder(null)} />}
       {call && <CallCard card={call} onClose={() => setCall(null)} />}
     </>
   );

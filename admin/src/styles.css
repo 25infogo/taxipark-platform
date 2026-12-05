@@ -226,3 +226,6 @@ input.color-in { width: 72px; height: 38px; padding: 3px; border-radius: 10px; }
 .who-menu a { display: flex; gap: 8px; align-items: center; padding: 9px 10px; border-radius: 8px; color: var(--ink); cursor: pointer; }
 .who-menu a:hover { background: #15233b; }
 .donut-legend div { white-space: nowrap; }
+
+.wait-item { background: #92400e; color: #fff; padding: 10px 28px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #0003; }
+.wait-item button:first-of-type { margin-left: auto; }

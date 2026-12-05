@@ -16,6 +16,7 @@ import { AuthService, AuthModule } from '../auth/auth.module';
 import { cars, drivers, driverTransactions, orderOffers, orders, users } from '../db/schema';
 import { OrdersService } from './orders.service';
 import { SurchargesService } from './surcharges.service';
+import { NoDriversWatch } from './no-drivers.service';
 import { BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 
 class CreateOrderDto {
@@ -233,7 +234,7 @@ class OrdersScheduler {
 @Module({
   imports: [AuthModule],
   controllers: [ClientOrdersController, DriverController],
-  providers: [OrdersService, OrdersScheduler, SurchargesService],
-  exports: [OrdersService, SurchargesService],
+  providers: [OrdersService, OrdersScheduler, SurchargesService, NoDriversWatch],
+  exports: [OrdersService, SurchargesService, NoDriversWatch],
 })
 export class OrdersModule {}
