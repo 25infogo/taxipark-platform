@@ -32,8 +32,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     : '';
   const doFetch = () => fetch(`${BASE}/api${path}${q}`, {
     method: opts.method ?? 'GET',
-    headers: { 'Content-Type': 'application/json', ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    // FormData (файлы, голосовые «Рации») отправляется как есть: границу multipart браузер ставит сам
+    headers: { ...(opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}) },
+    body: opts.body instanceof FormData ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let res = await doFetch();
   if (res.status === 401 && !path.startsWith('/auth') && (await refresh())) res = await doFetch();

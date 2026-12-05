@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:taxi_core/taxi_core.dart';
 import 'package:taxipark_driver/driver_state.dart';
 import 'package:taxipark_driver/screens/home_screen.dart';
+import 'package:taxipark_driver/screens/radio_screen.dart';
 
 import 'shot_helper.dart';
 
@@ -14,6 +15,14 @@ Future<DriverState> makeState() async {
   final session = Session('DRIVER');
   final api = Api(session);
   fakeApi(api, {
+    '/radio/messages': [
+      {'id': 'r1', 'channel': 'DRIVER', 'fromUserId': 'staff', 'fromStaff': true, 'fromName': 'Диспетчер', 'durationMs': 4200,
+        'createdAt': '2026-12-06T08:12:00Z'},
+      {'id': 'r2', 'channel': 'DRIVER', 'fromUserId': 'u1', 'fromStaff': false, 'fromName': 'Азизбек Рахимов', 'fromCallsign': 'ST-104',
+        'durationMs': 2600, 'createdAt': '2026-12-06T08:13:00Z'},
+      {'id': 'r3', 'channel': 'DRIVER', 'fromUserId': 'staff', 'fromStaff': true, 'fromName': 'Диспетчер', 'durationMs': 7800,
+        'createdAt': '2026-12-06T08:20:00Z'},
+    ],
     '/surcharges': {
       'types': [
         {'id': 't1', 'code': 'luggage', 'nameRu': 'Багаж', 'nameUz': 'Yuk', 'amount': 5000, 'added': 's1'},
@@ -33,14 +42,14 @@ Future<DriverState> makeState() async {
   return s;
 }
 
-Widget app(DriverState s) => MultiProvider(
+Widget app(DriverState s, {Widget home = const DriverHomeScreen()}) => MultiProvider(
       providers: [Provider<Api>.value(value: s.api), ChangeNotifierProvider<DriverState>.value(value: s)],
-      child: MaterialApp(debugShowCheckedModeBanner: false, theme: withTestFont(buildDriverTheme()), home: const DriverHomeScreen()),
+      child: MaterialApp(debugShowCheckedModeBanner: false, theme: withTestFont(buildDriverTheme()), home: home),
     );
 
-Future<void> shot(WidgetTester tester, DriverState s, String name) async {
+Future<void> shot(WidgetTester tester, DriverState s, String name, {Widget home = const DriverHomeScreen()}) async {
   phone(tester);
-  await tester.pumpWidget(app(s));
+  await tester.pumpWidget(app(s, home: home));
   for (var i = 0; i < 6; i++) { await tester.pump(const Duration(milliseconds: 200)); }
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
   await tester.pumpWidget(const SizedBox()); // останавливаем таймеры экранов
@@ -96,5 +105,11 @@ void main() {
       'client': {'name': 'Шерзод', 'phone': '+998901234567', 'rating': 4.9},
     });
     await shot(tester, s, 'driver_4_trip');
+  });
+
+  testWidgets('5 — рация: диспетчер, «Удерживайте, чтобы сказать»', (tester) async {
+    final s = await makeState();
+    s.online = true;
+    await shot(tester, s, 'driver_5_radio', home: const RadioScreen());
   });
 }

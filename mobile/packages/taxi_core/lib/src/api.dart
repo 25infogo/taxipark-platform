@@ -189,7 +189,7 @@ class Realtime {
   static const _events = [
     'order:update', 'offer:new', 'offer:cancelled', 'driver:location', 'chat:message', 'driver:status',
     'air:changed', 'dispatch:mode', 'support:message', 'broadcast', 'balance:update', 'withdrawal:update',
-    'documents:update', 'bonus:update', 'app:update',
+    'documents:update', 'bonus:update', 'app:update', 'radio:message',
     // межгород и линии
     'route:booking', 'request:new', 'request:taken', 'booking:update',
   ];

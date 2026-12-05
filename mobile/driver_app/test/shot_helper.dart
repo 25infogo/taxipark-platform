@@ -75,7 +75,8 @@ void fakeApi(Api api, Map<String, dynamic> routes) {
 void mutePlugins() {
   final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   for (final ch in ['flutter.baseflow.com/geolocator', 'flutter.baseflow.com/geolocator_android', 'flutter_tts',
-    'plugins.it_nomads.com/flutter_secure_storage', 'dev.fluttercommunity.plus/battery', 'plugins.flutter.io/url_launcher']) {
+    'plugins.it_nomads.com/flutter_secure_storage', 'dev.fluttercommunity.plus/battery', 'plugins.flutter.io/url_launcher',
+    'com.llfbandit.record/messages', 'xyz.luan/audioplayers', 'xyz.luan/audioplayers.global']) {
     m.setMockMethodCallHandler(MethodChannel(ch), (call) {
       if (ch.contains('geolocator')) return Completer<Object?>().future; // «ждём разрешение» — экран остаётся как есть
       return Future.value(null);

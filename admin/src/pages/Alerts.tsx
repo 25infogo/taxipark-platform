@@ -111,9 +111,12 @@ export function GlobalAlerts() {
     const onTicket = (t: any) => { beep(1); toast.ok(`Новое обращение №${t.number}: ${t.subject}`); };
     const onDocs = () => toast.ok('Водитель загрузил все документы — нужна проверка');
     s.on('call:incoming', onCall); s.on('sos', onSos); s.on('sos:resolved', onSosResolved);
+    // голосовое водителя, пока оператор не на странице «Рация»
+    const onRadio = (m: any) => { if (!m.fromStaff && location.hash !== '#radio') { beep(1, 740); toast.ok(`Рация: ${m.fromCallsign ?? ''} ${m.fromName} — голосовое (${Math.round(m.durationMs / 1000)} с)`); } };
+    s.on('radio:message', onRadio);
     s.on('withdrawal:new', onWd); s.on('ticket:new', onTicket); s.on('documents:ready', onDocs);
     return () => { s.off('call:incoming', onCall); s.off('sos', onSos); s.off('sos:resolved', onSosResolved);
-      s.off('withdrawal:new', onWd); s.off('ticket:new', onTicket); s.off('documents:ready', onDocs); };
+      s.off('withdrawal:new', onWd); s.off('radio:message', onRadio); s.off('ticket:new', onTicket); s.off('documents:ready', onDocs); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

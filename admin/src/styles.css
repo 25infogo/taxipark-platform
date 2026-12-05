@@ -229,3 +229,28 @@ input.color-in { width: 72px; height: 38px; padding: 3px; border-radius: 10px; }
 
 .wait-item { background: #92400e; color: #fff; padding: 10px 28px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #0003; }
 .wait-item button:first-of-type { margin-left: auto; }
+
+/* ---- «Рация» */
+.radio { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
+.radio .card { margin: 0; }
+.radio-list { max-height: 560px; overflow-y: auto; }
+.radio-chan { display: flex; gap: 10px; align-items: center; padding: 9px 8px; border-radius: 12px; cursor: pointer; }
+.radio-chan:hover { background: #15233b; } .radio-chan.active { background: #14532d55; outline: 1px solid var(--ok); }
+.radio-chan b { display: block; color: #fff; font-size: 14px; } .radio-chan span { display: block; color: var(--muted); font-size: 12px; }
+.radio-chan .nav-count { margin-left: auto; }
+.rc-ic { width: 36px; height: 36px; border-radius: 50%; background: #24304a; display: grid !important; place-items: center; position: relative; flex: none; color: #cbd5e1; }
+.rc-ic.all { background: #14532d; color: #bbf7d0; }
+.rc-ic i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #6b7280; border: 2px solid var(--card); }
+.rc-ic i.on { background: var(--ok); }
+.radio-feed { height: 460px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 6px 2px; }
+.rmsg { display: flex; gap: 10px; align-items: center; max-width: 520px; padding: 8px 12px; border-radius: 16px; background: #16213a; border: 1px solid var(--line); }
+.rmsg.staff { align-self: flex-end; background: #14532d55; border-color: #166534; }
+.rplay { width: 38px; height: 38px; border-radius: 50%; padding: 0; flex: none; font-size: 14px; }
+.rplay.on { background: var(--brand); color: #0b1220; }
+.rwave { display: flex; gap: 2px; align-items: center; height: 26px; flex: 1; min-width: 80px; }
+.rwave i { width: 3px; border-radius: 2px; background: #4ade80aa; display: block; }
+.rmeta b { display: block; color: #fff; font-size: 13px; white-space: nowrap; } .rmeta span { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.radio-ptt { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 8px; }
+.ptt { width: 100%; min-height: 64px; border-radius: 18px; font-size: 16px; display: flex; gap: 10px; align-items: center; justify-content: center; user-select: none; }
+.ptt.rec { background: var(--danger); animation: pulse 1s infinite alternate; }
+@media (max-width: 1150px) { .radio { grid-template-columns: 1fr; } }

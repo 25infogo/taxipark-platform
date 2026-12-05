@@ -11,6 +11,7 @@ import 'menu.dart';
 import 'offer_overlay.dart';
 import 'taxi_license_screen.dart';
 import 'air_screen.dart';
+import 'radio_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -51,7 +52,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
     return Scaffold(
       drawer: const DriverMenu(),
-      bottomNavigationBar: _BottomNav(unread: s.unreadDispatcher),
+      bottomNavigationBar: _BottomNav(unread: s.unreadDispatcher + s.radioUnread),
       body: Stack(children: [
         TaxiMap(
           nightMode: s.nightMap,
@@ -382,9 +383,7 @@ class _BottomNav extends StatelessWidget {
       onDestinationSelected: (i) {
         switch (i) {
           case 1: push(const DriverHistoryScreen());
-          case 2:
-            context.read<DriverState>().unreadDispatcher = 0;
-            push(const TicketScreen(dispatcher: true));
+          case 2: push(const RadioScreen()); // «Рация»; текстовый чат с диспетчерской — кнопкой на её экране
           case 3: push(const EarningsScreen());
           case 4: Scaffold.of(context).openDrawer();
         }
@@ -393,8 +392,8 @@ class _BottomNav extends StatelessWidget {
         NavigationDestination(icon: const Icon(Icons.home_rounded, color: AppColors.success), label: t('Главная')),
         NavigationDestination(icon: const Icon(Icons.receipt_long_outlined), label: t('Заказы')),
         NavigationDestination(
-            icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline)),
-            label: t('Сообщения')),
+            icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.settings_voice_outlined)),
+            label: t('Рация')),
         NavigationDestination(icon: const Icon(Icons.account_balance_wallet_outlined), label: t('Доход')),
         NavigationDestination(icon: const Icon(Icons.person_outline), label: t('Профиль')),
       ],

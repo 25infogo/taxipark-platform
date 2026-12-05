@@ -48,6 +48,8 @@
 	<string>Геопозиция нужна, чтобы получать заказы рядом и вести учёт пробега, даже когда приложение свёрнуто.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>Геопозиция нужна, чтобы получать заказы рядом и вести учёт пробега, даже когда приложение свёрнуто.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон нужен для «Рации»: голосовых сообщений диспетчеру.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Камера нужна, чтобы сфотографировать документы и автомобиль для проверки.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

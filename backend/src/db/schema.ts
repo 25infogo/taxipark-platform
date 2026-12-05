@@ -754,3 +754,17 @@ export const auditLog = pgTable('audit_log', {
   entityIdx: index('audit_entity_idx').on(t.entity, t.entityId, t.createdAt),
   actorIdx: index('audit_actor_idx').on(t.actorUserId, t.createdAt),
 }));
+
+/** «Рация» (003-driver-radio): голосовые сообщения. channel ALL — общий эфир; DRIVER — личный канал оператор ↔ водитель driverId. */
+export const radioMessages = pgTable('radio_messages', {
+  id: id(),
+  channel: text('channel').notNull(), // 'ALL' | 'DRIVER'
+  driverId: text('driver_id').references(() => drivers.id, { onDelete: 'cascade' }),
+  fromUserId: text('from_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  fromRole: roleEnum('from_role').notNull(),
+  durationMs: integer('duration_ms').notNull(),
+  mime: text('mime').notNull(),
+  path: text('path').notNull(),
+  size: integer('size').notNull(),
+  createdAt: createdAt(),
+}, (t) => ({ chanIdx: index('radio_chan_idx').on(t.channel, t.driverId, t.createdAt) }));

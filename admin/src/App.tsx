@@ -20,6 +20,7 @@ import PricingZones from './pages/PricingZones';
 import UpdatesButton from './UpdatesButton';
 import OperatorDashboard from './pages/OperatorDashboard';
 import { Reports, Topups } from './pages/Reports';
+import Radio from './pages/Radio';
 import { BRAND, GreenItMark, Icon, Logo } from './brand';
 
 type Page = { id: string; label: string; el: JSX.Element | null; icon: string; admin?: boolean; group?: string; sub?: string };
@@ -32,6 +33,7 @@ const PAGES: Page[] = [
   { id: 'payouts', label: 'Расчёты и комиссия', el: <Payouts />, icon: 'coins' },
   { id: 'topups', label: 'Пополнения', el: <Topups />, icon: 'topup' },
   { id: 'analytics', label: 'Аналитика', el: <Analytics />, icon: 'chart' },
+  { id: 'radio', label: 'Рация', el: <Radio />, icon: 'radio', sub: 'Голосовая связь с водителями: общий эфир и личные каналы' },
   { id: 'support', label: 'Сообщения и поддержка', el: <Support />, icon: 'chat' },
   { id: 'broadcasts', label: 'Уведомления', el: <Broadcasts />, icon: 'bell' },
   { id: 'licenses', label: 'Лицензии', el: <Licenses />, icon: 'shield' },
@@ -138,7 +140,7 @@ export default function App() {
           return [head, (
             <a key={p.id} className={p.id === current.id ? 'active' : ''} onClick={() => setPage(p.id)}>
               <Icon name={p.icon} size={19} />{p.label}
-              {p.id === 'support' && connected && <i className="nav-dot" title="Связь с сервером есть — сообщения приходят сразу" />}
+              {p.id === 'radio' && connected && <i className="nav-dot" title="Связь с сервером есть — сообщения приходят сразу" />}
               {count > 0 && <span className={`nav-count ${p.id === 'drivers' ? 'muted-count' : ''}`}>{count}</span>}
             </a>
           )];

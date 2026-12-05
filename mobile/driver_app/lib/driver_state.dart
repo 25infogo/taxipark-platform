@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -61,7 +62,7 @@ class DriverState extends ChangeNotifier {
       online = driver!['online'] == true;
       rt.connect();
       _listen();
-      await Future.wait([refreshOrder(), refreshStats(), refreshLicense()]);
+      await Future.wait([refreshOrder(), refreshStats(), refreshLicense(), loadRadioPrefs()]);
       final o = await api.get('/driver/offer');
       if (o != null) offer = Offer.fromJson(Map<String, dynamic>.from(o));
       if (online) await _startTracking();
@@ -190,6 +191,7 @@ class DriverState extends ChangeNotifier {
         _speakOffer(offer!);
         notifyListeners();
       }))
+      ..add(rt.on('radio:message').listen((d) => _onRadio(Map<String, dynamic>.from(d))))
       ..add(rt.on('air:changed').listen((_) => refreshAir()))
       ..add(rt.on('dispatch:mode').listen((_) => refreshAir()))
       ..add(rt.on('balance:update').listen((_) => refreshStats()))
@@ -397,6 +399,62 @@ class DriverState extends ChangeNotifier {
     stats = {...?stats, 'breakSince': r['breakSince']};
     notifyListeners();
   }
+
+  // ---------------------------------------------------------------- «Рация» (003-driver-radio)
+  int radioUnread = 0;
+  bool radioAuto = true; // проигрывать входящие сразу
+  String? radioPlaying;
+  final List<Map<String, dynamic>> radioIncoming = []; // пришло за сеанс — экран рации добавляет в ленту
+  AudioPlayer? _radioPlayer;
+
+  String radioAudioUrl(String id) => '${AppConfig.apiUrl}/api/radio/messages/$id/audio?token=${session.accessToken}';
+
+  Future<void> loadRadioPrefs() async {
+    radioAuto = (await SharedPreferences.getInstance()).getBool('radio_auto') ?? true;
+  }
+
+  Future<void> setRadioAuto(bool v) async {
+    radioAuto = v;
+    notifyListeners();
+    (await SharedPreferences.getInstance()).setBool('radio_auto', v);
+  }
+
+  Future<void> playRadio(String id) async {
+    final p = _radioPlayer ??= (AudioPlayer()..onPlayerComplete.listen((_) { radioPlaying = null; notifyListeners(); }));
+    radioPlaying = id;
+    notifyListeners();
+    try {
+      await p.stop();
+      await p.play(UrlSource(radioAudioUrl(id)));
+    } catch (_) {
+      radioPlaying = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopRadio() async {
+    await _radioPlayer?.stop();
+    radioPlaying = null;
+    notifyListeners();
+  }
+
+  void _onRadio(Map<String, dynamic> m) {
+    radioIncoming.add(m);
+    if (m['fromUserId'] == me?['id']) { notifyListeners(); return; } // своё сообщение
+    radioUnread++;
+    final who = m['fromStaff'] == true ? t('Диспетчер') : '${m['fromCallsign'] ?? ''} ${m['fromName'] ?? ''}'.trim();
+    notice = t('Рация: {p0} · {p1} с', {'p0': who, 'p1': ((m['durationMs'] ?? 0) / 1000).round()});
+    // звук предложения заказа важнее: во время предложения не проигрываем
+    if (radioAuto && offer == null) playRadio(m['id']);
+    notifyListeners();
+  }
+
+  /// Отправка голосового: channel ALL (если разрешено парком) или DRIVER — диспетчеру.
+  Future<Map<String, dynamic>> sendRadio(String channel, String filePath, int durationMs) async =>
+      Map<String, dynamic>.from(await api.multipart('/radio/messages', {'channel': channel, 'durationMs': '$durationMs'}, filePath: filePath));
+
+  Future<List<Map<String, dynamic>>> radioHistory(String channel) async =>
+      [for (final x in (await api.get('/radio/messages', {'channel': channel}) as List)) Map<String, dynamic>.from(x)];
 
   void _sendPosition(Position p, {bool force = false}) {
     position = p;

@@ -4,6 +4,20 @@
 
 const Map<String, String> kUz = {
   // SuperTaxi: новый дизайн и надбавки водителя
+  'Рация': 'Ratsiya',
+  'Общий эфир': 'Umumiy efir',
+  'Вы': 'Siz',
+  'с': 's',
+  'Рация: {p0} · {p1} с': 'Ratsiya: {p0} · {p1} s',
+  'Входящие проигрываются сразу': 'Kiruvchilar darhol eshittiriladi',
+  'Автовоспроизведение выключено': 'Avtomatik eshittirish o‘chirilgan',
+  'Текстовый чат с диспетчерской': 'Dispetcherlik bilan matnli chat',
+  'Сообщений пока нет. Удерживайте кнопку внизу и скажите диспетчеру.': 'Hozircha xabarlar yo‘q. Pastdagi tugmani bosib turing va dispetcherga ayting.',
+  'Здесь сообщения диспетчера для всех водителей.': 'Bu yerda dispetcherning barcha haydovchilarga xabarlari.',
+  'Говорите… {p0} с — отпустите, чтобы отправить': 'Gapiring… {p0} s — yuborish uchun qo‘yib yuboring',
+  'Удерживайте, чтобы сказать диспетчеру': 'Dispetcherga aytish uchun bosib turing',
+  'Удерживайте, чтобы сказать всем': 'Hammaga aytish uchun bosib turing',
+  'Разрешите приложению доступ к микрофону в настройках телефона': 'Telefon sozlamalarida ilovaga mikrofonga ruxsat bering',
   'Перерыв': 'Tanaffus',
   'Завершить перерыв': 'Tanaffusni tugatish',
   'Перерыв {p0} мин — заказы не приходят': 'Tanaffus {p0} daqiqa — buyurtmalar kelmaydi',
@@ -613,6 +627,20 @@ const Map<String, String> kUz = {
 
 const Map<String, String> kEn = {
   // SuperTaxi: новый дизайн и надбавки водителя
+  'Рация': 'Radio',
+  'Общий эфир': 'All drivers',
+  'Вы': 'You',
+  'с': 's',
+  'Рация: {p0} · {p1} с': 'Radio: {p0} · {p1} s',
+  'Входящие проигрываются сразу': 'Incoming messages play automatically',
+  'Автовоспроизведение выключено': 'Autoplay is off',
+  'Текстовый чат с диспетчерской': 'Text chat with dispatch',
+  'Сообщений пока нет. Удерживайте кнопку внизу и скажите диспетчеру.': 'No messages yet. Hold the button below and talk to dispatch.',
+  'Здесь сообщения диспетчера для всех водителей.': 'Dispatch messages to all drivers appear here.',
+  'Говорите… {p0} с — отпустите, чтобы отправить': 'Talking… {p0} s — release to send',
+  'Удерживайте, чтобы сказать диспетчеру': 'Hold to talk to dispatch',
+  'Удерживайте, чтобы сказать всем': 'Hold to talk to everyone',
+  'Разрешите приложению доступ к микрофону в настройках телефона': 'Allow microphone access in phone settings',
   'Перерыв': 'Break',
   'Завершить перерыв': 'End break',
   'Перерыв {p0} мин — заказы не приходят': 'Break {p0} min — no orders',
