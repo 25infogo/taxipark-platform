@@ -2,11 +2,12 @@
 //
 // Ключи Redis:
 //   drivers:geo                  GEO-набор водителей на линии (только со свежими координатами)
-//   driver:state:<driverId>      HASH { busy: 0|1, classes: "ECONOMY,COMFORT", userId, offer, order, lastSeen }
+//   driver:state:<driverId>      HASH { busy: 0|1, classes: "ECONOMY,COMFORT", userId, offer, order, lastSeen,
+//                                       break: <ms начала перерыва>|'', battery: 0..100 }
 //   trip:<orderId>:last          последняя точка поездки "lat,lng,ts"
 //   trip:<orderId>:dist          накопленный пробег, м
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
 import { haversineM, isValidCoord } from '../common/geo';
 import { cars, drivers, driverShifts, orders, routePoints, users } from '../db/schema';
@@ -29,7 +30,7 @@ export class PresenceService implements LocationSink {
     if (!d) throw new ForbiddenException('Профиль водителя не найден');
     if (d.status !== 'APPROVED') throw new ForbiddenException(d.status === 'PENDING' ? 'Анкета на проверке' : 'Аккаунт заблокирован');
     if (!(d.services ?? ['TAXI']).includes('TAXI'))
-      throw new ForbiddenException('Вы работаете на межгороде или линии — используйте приложение «TaxiPark Маршрут»');
+      throw new ForbiddenException('Вы работаете на межгороде или линии — используйте приложение «SuperTaxi Маршрут»');
     if (!car || car.classes.length === 0) throw new ForbiddenException('Автомобиль не допущен ни к одному тарифу');
     if (s.requireDocs && d.docsStatus !== 'APPROVED') throw new ForbiddenException('Загрузите фото документов и дождитесь проверки');
     if (s.requireTaxiLicense) {
@@ -45,8 +46,9 @@ export class PresenceService implements LocationSink {
     const [active] = await this.db.select({ id: orders.id }).from(orders).where(and(
       eq(orders.driverId, driverId), sql`${orders.status} in ('ASSIGNED','ARRIVED','IN_PROGRESS')`));
     await this.redis.hset(`driver:state:${driverId}`, {
-      busy: active ? '1' : '0', classes: car.classes.join(','), userId: d.userId, order: active?.id ?? '', offer: '', next: '',
+      busy: active ? '1' : '0', classes: car.classes.join(','), userId: d.userId, order: active?.id ?? '', offer: '', next: '', break: '',
     });
+    await this.ensureCallsign(driverId);
     await this.syncState(driverId);
     if (d.lastLat && d.lastLng) await this.redis.geoadd('drivers:geo', d.lastLng, d.lastLat, driverId);
     this.rt.toAdmins('driver:status', { driverId, online: true });
@@ -85,7 +87,7 @@ export class PresenceService implements LocationSink {
     return { online: false };
   }
 
-  async updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number }) {
+  async updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number; battery?: number }) {
     if (!p || !isValidCoord(p.lat, p.lng)) return;
     if (p.accuracy && p.accuracy > 100) return; // слишком неточная точка GPS
     const key = `driver:state:${driverId}`;
@@ -95,6 +97,9 @@ export class PresenceService implements LocationSink {
       // водитель на линии
       await this.redis.geoadd('drivers:geo', p.lng, p.lat, driverId);
       await this.redis.hset(key, { lastSeen: String(now), heading: String(p.heading ?? 0) });
+      // заряд телефона водителя — для панели оператора (водитель с 5% скоро пропадёт со связи)
+      const b = Number(p.battery);
+      if (Number.isFinite(b) && b >= 0 && b <= 100) await this.redis.hset(key, { battery: String(Math.round(b)) });
     }
     // в БД пишем не чаще раза в 30 секунд — для истории и для восстановления после рестарта
     if (now - (this.lastDbWrite.get(driverId) ?? 0) > 30_000) {
@@ -152,7 +157,7 @@ export class PresenceService implements LocationSink {
         await this.redis.hset(key, { next: orderId, offer: '' });
         return 'next';
       }
-      await this.redis.hset(key, { busy: '1', order: orderId, offer: '' });
+      await this.redis.hset(key, { busy: '1', order: orderId, offer: '', break: '' });
       return 'current';
     }
     // освобождение: если отменён «следующий» — просто убираем его
@@ -188,6 +193,43 @@ export class PresenceService implements LocationSink {
     }
   }
 
+  /** Перерыв: водитель остаётся на линии (видим на карте), но предложения и эфир ему не приходят. */
+  async setBreak(driverId: string, on: boolean) {
+    const key = `driver:state:${driverId}`;
+    const st = await this.redis.hgetall(key);
+    if (!st.classes) throw new BadRequestException('Выйдите на линию');
+    if (on && (st.busy !== '0' || st.offer)) throw new BadRequestException('Перерыв — после завершения заказа');
+    const since = on ? String(Date.now()) : '';
+    await this.redis.hset(key, { break: since });
+    this.rt.toAdmins('driver:status', { driverId, online: true, breakSince: on ? Number(since) : null });
+    return { onBreak: on, breakSince: on ? Number(since) : null };
+  }
+
+  async breakSince(driverId: string) {
+    const b = await this.redis.hget(`driver:state:${driverId}`, 'break');
+    return b ? Number(b) : null;
+  }
+
+  /** Позывной ST-101, ST-102…: выдаётся один раз, оператор может заменить. */
+  async ensureCallsign(driverId: string) {
+    const [d] = await this.db.select({ callsign: drivers.callsign }).from(drivers).where(eq(drivers.id, driverId));
+    if (!d || d.callsign) return d?.callsign ?? null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const rows = await this.db.select({ c: drivers.callsign }).from(drivers).where(like(drivers.callsign, 'ST-%'));
+      const max = Math.max(100, ...rows.map((r) => Number(r.c!.slice(3))).filter(Number.isFinite));
+      const callsign = `ST-${max + 1}`;
+      try {
+        await this.db.update(drivers).set({ callsign }).where(and(eq(drivers.id, driverId), isNull(drivers.callsign)));
+        return callsign;
+      } catch { /* позывной заняли параллельно — следующий номер */ }
+    }
+    return null;
+  }
+
+  /**
+   * Водители на линии для панели оператора: координаты, статус заказа, перерыв, заряд телефона,
+   * а для занятых — сколько осталось до клиента (ASSIGNED) или до точки назначения (IN_PROGRESS).
+   */
   async onlineDrivers() {
     const ids = await this.redis.zrange('drivers:geo', '0', '-1');
     if (!ids.length) return [];
@@ -200,7 +242,29 @@ export class PresenceService implements LocationSink {
         driverId: ids[i], lng: Number(pos[i]![0]), lat: Number(pos[i]![1]),
         busy: st.busy === '1', order: st.order || null, classes: (st.classes ?? '').split(',').filter(Boolean),
         heading: Number(st.heading ?? 0),
+        breakSince: st.break ? Number(st.break) : null,
+        battery: st.battery ? Number(st.battery) : null,
+        orderNumber: null as number | null, orderStatus: null as string | null, remainM: null as number | null, etaMin: null as number | null,
       });
+    }
+    const orderIds = res.map((r) => r.order).filter((x): x is string => !!x);
+    if (orderIds.length) {
+      const rows = await this.db.select({ id: orders.id, number: orders.number, status: orders.status, fromLat: orders.fromLat, fromLng: orders.fromLng,
+        toLat: orders.toLat, toLng: orders.toLng }).from(orders).where(inArray(orders.id, orderIds));
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const r of res) {
+        const o = r.order ? byId.get(r.order) : undefined;
+        if (!o) continue;
+        r.orderNumber = o.number;
+        r.orderStatus = o.status;
+        const target = o.status === 'IN_PROGRESS' ? (o.toLat != null && o.toLng != null ? [o.toLat, o.toLng] : null)
+          : o.status === 'ASSIGNED' ? [o.fromLat, o.fromLng] : null;
+        if (target) {
+          // по прямой ×1.35 (как оценка маршрута без OSRM) и средняя городская скорость 25 км/ч
+          r.remainM = Math.round(haversineM(r.lat, r.lng, target[0], target[1]) * 1.35);
+          r.etaMin = Math.max(1, Math.ceil(r.remainM / (25000 / 60)));
+        }
+      }
     }
     return res;
   }

@@ -1,5 +1,5 @@
 name: taxipark_driver
-description: TaxiPark — приложение водителя (Android / iOS)
+description: SuperTaxi — приложение водителя (Android / iOS)
 version: 1.0.0+1
 publish_to: none
 
@@ -22,6 +22,7 @@ dependencies:
   flutter_tts: ^4.0.2
   shared_preferences: ^2.2.3
   image_picker: ^1.1.2
+  battery_plus: ^6.0.0
 
 dev_dependencies:
   flutter_lints: ^4.0.0

@@ -1,5 +1,5 @@
 name: taxi_core
-description: Общий код приложений TaxiPark — API, сессия, realtime, модели, тема, общие экраны.
+description: Общий код приложений SuperTaxi — API, сессия, realtime, модели, тема, общие экраны.
 version: 1.0.0
 publish_to: none
 

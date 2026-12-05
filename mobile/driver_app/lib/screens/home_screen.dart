@@ -266,6 +266,7 @@ class _LinePanel extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(online ? t('Онлайн') : t('Офлайн'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                 Text(!online ? t('Выйдите на линию, чтобы получать заказы')
+                    : s.onBreak ? t('Перерыв {p0} мин — заказы не приходят', {'p0': DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(s.breakSince!)).inMinutes})
                     : switch (s.airMode) {
                         'AIR' => t('Режим «Эфир»: выбирайте заказы сами'),
                         'HYBRID' => t('Ожидайте предложение или берите заказы из эфира'),
@@ -285,6 +286,18 @@ class _LinePanel extends StatelessWidget {
           const SizedBox(width: 8),
           _Stat(icon: Icons.star_rounded, label: t('Рейтинг'), value: rating.toStringAsFixed(1)),
         ]),
+        if (online) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: s.onBreak ? AppColors.success : AppColors.accent,
+              side: BorderSide(color: s.onBreak ? AppColors.success : AppColors.nightLine),
+            ),
+            icon: Icon(s.onBreak ? Icons.play_arrow_rounded : Icons.coffee_outlined),
+            label: Text(s.onBreak ? t('Завершить перерыв') : t('Перерыв')),
+            onPressed: () => s.setBreak(!s.onBreak).catchError((e) { if (context.mounted) showError(context, e); }),
+          ),
+        ],
         const SizedBox(height: 10),
         Text(t('Баланс {p0}', {'p0': sum(balance)}), textAlign: TextAlign.center,
             style: TextStyle(color: balance < 0 ? AppColors.danger : AppColors.muted, fontSize: 13)),

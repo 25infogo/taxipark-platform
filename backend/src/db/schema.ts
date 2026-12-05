@@ -1,5 +1,5 @@
 // =====================================================================
-//  TaxiPark — схема базы данных (PostgreSQL, Drizzle ORM)
+//  SuperTaxi — схема базы данных (PostgreSQL, Drizzle ORM)
 //  Все денежные суммы — целые сумы (UZS). Координаты — WGS84.
 // =====================================================================
 import {
@@ -112,6 +112,8 @@ export const drivers = pgTable('drivers', {
   id: id(),
   userId: text('user_id').notNull().unique().references(() => users.id, { onDelete: 'cascade' }),
   status: driverStatusEnum('status').notNull().default('PENDING'),
+  // Позывной для эфира и панели оператора (ST-101); назначается при одобрении, оператор может изменить
+  callsign: text('callsign').unique(),
   licenseNumber: text('license_number').notNull(),
   balance: integer('balance').notNull().default(0),
   commissionPercent: doublePrecision('commission_percent'), // null = из тарифа

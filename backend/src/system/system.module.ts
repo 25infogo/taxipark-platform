@@ -48,7 +48,7 @@ export class SystemService {
     if (smsP === 'gateway') {
       const ov = await this.smsGw.overview();
       const on = ov.gateways.filter((g) => g.online && g.enabled).length;
-      add('smsgw', on > 0, 'critical', `Телефоны SMS-шлюза на связи: ${on} из ${ov.gateways.length}`, 'Проверьте, что телефон включён, на зарядке и приложение «TaxiPark SMS-шлюз» запущено');
+      add('smsgw', on > 0, 'critical', `Телефоны SMS-шлюза на связи: ${on} из ${ov.gateways.length}`, 'Проверьте, что телефон включён, на зарядке и приложение «SuperTaxi SMS-шлюз» запущено');
     }
     add('ownmaps', !!e.OSM_API_BASE && !!e.OSRM_API_BASE, 'warning', 'Свои серверы карт (Nominatim и OSRM)',
       'Публичные серверы OpenStreetMap запрещают нагрузку коммерческого приложения. Поднимите свои: infra/maps (install-vps.sh, шаг «Карты») и задайте OSM_API_BASE, OSRM_API_BASE');

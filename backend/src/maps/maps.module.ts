@@ -213,7 +213,7 @@ export class GoogleGeoService {
 
   private async osmGet(url: string, lang: 'ru' | 'uz' = 'ru'): Promise<any> {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'TaxiPark/1.0 (taxi dispatcher)', Accept: 'application/json', 'Accept-Language': lang === 'uz' ? 'uz,ru' : 'ru,uz' },
+      const res = await fetch(url, { headers: { 'User-Agent': 'SuperTaxi/1.0 (taxi dispatcher)', Accept: 'application/json', 'Accept-Language': lang === 'uz' ? 'uz,ru' : 'ru,uz' },
         signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new HttpException(`Сервис карт OpenStreetMap ответил ошибкой ${res.status}`, HttpStatus.BAD_GATEWAY);
       return await res.json();

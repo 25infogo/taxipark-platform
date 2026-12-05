@@ -4,6 +4,9 @@
 
 const Map<String, String> kUz = {
   // SuperTaxi: новый дизайн и надбавки водителя
+  'Перерыв': 'Tanaffus',
+  'Завершить перерыв': 'Tanaffusni tugatish',
+  'Перерыв {p0} мин — заказы не приходят': 'Tanaffus {p0} daqiqa — buyurtmalar kelmaydi',
   'Отменить ({p0} сек)': 'Bekor qilish ({p0} son)',
   'Принять заказ': 'Buyurtmani qabul qilish',
   'Онлайн': 'Onlayn',
@@ -610,6 +613,9 @@ const Map<String, String> kUz = {
 
 const Map<String, String> kEn = {
   // SuperTaxi: новый дизайн и надбавки водителя
+  'Перерыв': 'Break',
+  'Завершить перерыв': 'End break',
+  'Перерыв {p0} мин — заказы не приходят': 'Break {p0} min — no orders',
   'Отменить ({p0} сек)': 'Decline ({p0} s)',
   'Принять заказ': 'Accept order',
   'Онлайн': 'Online',

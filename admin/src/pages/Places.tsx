@@ -24,7 +24,7 @@ export default function Places() {
     const map = mapRef.current;
     if (!map) return;
     map.clear('p:');
-    for (const p of list) map.marker(`p:${p.id}`, [p.lat, p.lng], p.active ? 'free' : 'busy', `${p.nameRu} / ${p.nameUz}`);
+    for (const p of list) map.marker(`p:${p.id}`, [p.lat, p.lng], p.active ? 'stop' : 'nodrivers', `${p.nameRu} / ${p.nameUz}`);
   };
   useEffect(() => { if (data) show(data); }, [data]);
   useEffect(() => {

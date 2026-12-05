@@ -72,7 +72,7 @@ class FinanceController {
   @Post('admin/telegram/test') @Auth('ADMIN', 'DISPATCHER')
   async tgTest(@Body() dto: TgTestDto) {
     if (!(await this.tg.enabled())) throw new BadRequestException('Бот не подключён');
-    await this.tg.api('sendMessage', { chat_id: dto.chatId, text: dto.text ?? 'TaxiPark: проверка связи. Бот подключён и может писать в этот чат.' });
+    await this.tg.api('sendMessage', { chat_id: dto.chatId, text: dto.text ?? 'SuperTaxi: проверка связи. Бот подключён и может писать в этот чат.' });
     return { ok: true };
   }
 

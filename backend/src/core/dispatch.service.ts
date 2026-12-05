@@ -102,6 +102,7 @@ export class DispatchService implements OnModuleInit {
       if (tried.has(driverId)) continue;
       const st = await this.redis.hgetall(`driver:state:${driverId}`);
       if (st.offer) continue;
+      if (st.break) continue; // водитель на перерыве
       if (!(st.classes ?? '').split(',').includes(carClass)) continue;
       if (Date.now() - Number(st.lastSeen ?? 0) > s.driverLocationStaleSec * 1000) continue;
       const mode = await this.effectiveMode(st.mode, s);
@@ -203,6 +204,7 @@ export class DispatchService implements OnModuleInit {
   async airFor(driverId: string) {
     const st = await this.redis.hgetall(`driver:state:${driverId}`);
     if (!st.classes) return { mode: null, orders: [] };
+    if (st.break) return { mode: null, orders: [] };
     const s = await this.settings.get();
     const mode = await this.effectiveMode(st.mode, s);
     if (mode === 'AUTO') return { mode, orders: [] };

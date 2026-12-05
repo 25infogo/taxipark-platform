@@ -40,7 +40,7 @@ export class RealtimeService {
 
 /** Интерфейс, который реализует сервис присутствия водителей (во избежание циклического импорта). */
 export abstract class LocationSink {
-  abstract updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number }): Promise<void>;
+  abstract updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number; battery?: number }): Promise<void>;
   abstract seesAir(driverId: string): Promise<boolean>;
 }
 

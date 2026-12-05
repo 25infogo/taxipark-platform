@@ -21,7 +21,8 @@
     "e2e:security": "ts-node scripts/e2e-security.ts",
     "e2e:own-maps": "ts-node scripts/e2e-own-maps.ts",
     "e2e:pricing-zones": "ts-node scripts/e2e-pricing-zones.ts",
-    "e2e:surcharges": "ts-node scripts/e2e-surcharges.ts"
+    "e2e:surcharges": "ts-node scripts/e2e-surcharges.ts",
+    "e2e:operator-panel": "ts-node scripts/e2e-operator-panel.ts"
   },
   "keywords": [],
   "author": "",

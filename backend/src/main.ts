@@ -24,6 +24,6 @@ async function bootstrap() {
   app.enableShutdownHooks();
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, '0.0.0.0');
-  Logger.log(`TaxiPark API: http://localhost:${port}/api`, 'Bootstrap');
+  Logger.log(`SuperTaxi API: http://localhost:${port}/api`, 'Bootstrap');
 }
 bootstrap();

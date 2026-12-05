@@ -1,6 +1,6 @@
 // API админ-панели и диспетчерской.
 import {
-  BadRequestException, Body, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
+  BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { Response } from 'express';
@@ -11,7 +11,7 @@ import {
   IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
-import { and, desc, eq, gte, ilike, inArray, lte, or, sql, SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, SQL } from 'drizzle-orm';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
 import { DB, InjectDb, SettingsService } from '../common/infra';
 import { WalletService, PointDto, PricingService } from '../billing/billing.module';
@@ -59,6 +59,8 @@ class DriverPatchDto {
   @IsOptional() @IsArray() @IsIn(['TAXI', 'INTERCITY', 'LINE'], { each: true }) services?: string[];
   @IsOptional() @IsString() lineId?: string | null;
   @IsOptional() @IsInt() @Min(1) @Max(20) seats?: number;
+  /** позывной: 2–10 символов, латиница, цифры, дефис (ST-101) */
+  @IsOptional() @Matches(/^[A-Z0-9-]{2,10}$/i, { message: 'Позывной: 2–10 символов — латиница, цифры, дефис' }) callsign?: string;
 }
 class BalanceDto {
   @IsInt() amount: number;
@@ -337,10 +339,11 @@ class AdminController {
     if (status) conds.push(eq(drivers.status, status as any));
     if (search) conds.push(or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`), ilike(cars.plate, `%${search}%`))!);
     return this.db.select({
-      id: drivers.id, status: drivers.status, balance: drivers.balance, online: drivers.online,
+      id: drivers.id, callsign: drivers.callsign, status: drivers.status, balance: drivers.balance, online: drivers.online,
+      photoDocId: sql<string | null>`(select dd.id from driver_documents dd where dd.driver_id = "drivers"."id" and dd.type = 'SELFIE' limit 1)`,
       commissionPercent: drivers.commissionPercent, completedOrders: drivers.completedOrders,
       acceptedOffers: drivers.acceptedOffers, declinedOffers: drivers.declinedOffers, licenseNumber: drivers.licenseNumber,
-      createdAt: drivers.createdAt, lastSeenAt: drivers.lastSeenAt,
+      createdAt: drivers.createdAt, lastSeenAt: drivers.lastSeenAt, lastLat: drivers.lastLat, lastLng: drivers.lastLng,
       priority: drivers.priority, acceptMode: drivers.acceptMode, docsStatus: drivers.docsStatus,
       services: drivers.services, lineId: drivers.lineId, seats: cars.seats,
       taxiLicenseStatus: drivers.taxiLicenseStatus, taxiLicenseNumber: drivers.taxiLicenseNumber, taxiLicenseExpiresAt: drivers.taxiLicenseExpiresAt,
@@ -353,6 +356,26 @@ class AdminController {
   }
 
   @Get('drivers/online') online() { return this.presence.onlineDrivers(); }
+
+  /** Пополнения балансов водителей (картой Click/Payme и оператором) за период — раздел «Пополнения». */
+  @Get('topups')
+  async topups(@Query('from') from?: string, @Query('to') to?: string) {
+    const f = from ? new Date(from) : new Date(Date.now() - 7 * 86400_000);
+    const t = to ? new Date(to) : new Date();
+    const rows = await this.db.select({
+      id: driverTransactions.id, createdAt: driverTransactions.createdAt, amount: driverTransactions.amount,
+      balanceAfter: driverTransactions.balanceAfter, comment: driverTransactions.comment, driverId: drivers.id,
+      callsign: drivers.callsign, name: users.name, phone: users.phone,
+    }).from(driverTransactions).innerJoin(drivers, eq(drivers.id, driverTransactions.driverId)).innerJoin(users, eq(users.id, drivers.userId))
+      .where(and(eq(driverTransactions.type, 'TOPUP'), gte(driverTransactions.createdAt, f), lte(driverTransactions.createdAt, t)))
+      .orderBy(desc(driverTransactions.createdAt)).limit(300);
+    const byCard = rows.filter((r) => /картой/i.test(r.comment ?? ''));
+    return {
+      rows: rows.map((r) => ({ ...r, source: /картой/i.test(r.comment ?? '') ? 'CARD' : 'OPERATOR' })),
+      total: rows.reduce((a, r) => a + r.amount, 0), count: rows.length,
+      card: byCard.reduce((a, r) => a + r.amount, 0), operator: rows.reduce((a, r) => a + r.amount, 0) - byCard.reduce((a, r) => a + r.amount, 0),
+    };
+  }
 
   @Patch('drivers/:id')
   async patchDriver(@Param('id') id: string, @Body() dto: DriverPatchDto) {
@@ -370,7 +393,13 @@ class AdminController {
     }
     // в DTO незаданные поля присутствуют со значением undefined — обновляем только переданные
     const rest = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+    if (typeof rest.callsign === 'string') {
+      rest.callsign = rest.callsign.toUpperCase();
+      const [taken] = await this.db.select({ id: drivers.id }).from(drivers).where(and(eq(drivers.callsign, rest.callsign), ne(drivers.id, id)));
+      if (taken) throw new ConflictException(`Позывной ${rest.callsign} уже занят`);
+    }
     if (Object.keys(rest).length) await this.db.update(drivers).set(rest).where(eq(drivers.id, id));
+    if (dto.status === 'APPROVED') await this.presence.ensureCallsign(id);
     if (classes) await this.db.update(cars).set({ classes }).where(eq(cars.driverId, id));
     if (seats) await this.db.update(cars).set({ seats }).where(eq(cars.driverId, id));
     // водитель без услуги «Такси» не должен оставаться на линии такси
@@ -565,7 +594,7 @@ function range(from?: string, to?: string) {
 /** Формирование xlsx: заголовок, автофильтр, закреплённая шапка, денежный формат, итоговая строка. */
 async function sendXlsx(res: Response, filename: string, sheetName: string, cols: [string, string, number][], rows: any[], money: string[]) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'TaxiPark';
+  wb.creator = 'SuperTaxi';
   const ws = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = cols.map(([header, key, width]) => ({ header, key, width }));
   ws.getRow(1).font = { bold: true };

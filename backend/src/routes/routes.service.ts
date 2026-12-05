@@ -422,7 +422,7 @@ export class RoutesService {
       const text = `Водитель найден: ${d.name ?? ''}, ${[d.car?.color, d.car?.brand, d.car?.model].filter(Boolean).join(' ')} ${d.car?.plate ?? ''}. Выезд ${when}.`;
       await this.notifyClient(u, 'Поездка подтверждена', text);
       const phone = b.passengerPhone || (b.clientId ? (await this.db.select({ p: users.phone }).from(users).where(eq(users.id, b.clientId)))[0]?.p : null);
-      if (phone) await this.sms.send(phone, `TaxiPark: ${text} Тел. водителя ${d.phone}`, { kind: 'NOTICE', ttlSec: 3600 }).catch(() => null);
+      if (phone) await this.sms.send(phone, `SuperTaxi: ${text} Тел. водителя ${d.phone}`, { kind: 'NOTICE', ttlSec: 3600 }).catch(() => null);
       this.rt.server?.to('routes:intercity').emit('request:taken', { id: bookingId });
       return { trip, booking: await this.bookingView(bookingId) };
     } finally { await unlock(); }
@@ -500,7 +500,7 @@ export class RoutesService {
       if (b.status === 'BOARDED') {
         const [u] = await this.db.update(bookings).set({ status: 'DONE', doneAt: new Date() }).where(eq(bookings.id, b.id)).returning();
         await this.settle(u, t);
-        await this.notifyClient(u, 'Поездка завершена', 'Спасибо, что выбрали TaxiPark!');
+        await this.notifyClient(u, 'Поездка завершена', 'Спасибо, что выбрали SuperTaxi!');
       } else if (b.status === 'BOOKED') {
         const [u] = await this.db.update(bookings).set({ status: 'NO_SHOW' }).where(eq(bookings.id, b.id)).returning();
         await this.notifyClient(u, 'Бронь закрыта', 'Рейс завершён без вас (неявка).');
@@ -563,7 +563,7 @@ export class RoutesService {
       if (b.status === 'BOARDED' && (b.toStop ?? 0) <= stopIdx) {
         const [u] = await this.db.update(bookings).set({ status: 'DONE', doneAt: new Date() }).where(eq(bookings.id, b.id)).returning();
         await this.settle(u, t);
-        if (u.clientId) await this.notifyClient(u, 'Поездка завершена', 'Спасибо, что выбрали TaxiPark!');
+        if (u.clientId) await this.notifyClient(u, 'Поездка завершена', 'Спасибо, что выбрали SuperTaxi!');
       } else if (b.status === 'BOOKED' && (b.fromStop ?? 0) < stopIdx) {
         const [u] = await this.db.update(bookings).set({ status: 'NO_SHOW' }).where(eq(bookings.id, b.id)).returning();
         await this.notifyClient(u, 'Машина проехала остановку', 'Вас не было на остановке — бронь закрыта. Выберите следующую машину.');

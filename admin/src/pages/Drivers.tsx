@@ -34,7 +34,7 @@ export default function Drivers() {
             const total = d.acceptedOffers + d.declinedOffers;
             return (
               <tr key={d.id} className="clickable" onClick={() => setEdit(d)}>
-                <td>{d.online && <span className="dot-online" />}{d.name}<div className="muted">{d.phone}</div></td>
+                <td>{d.online && <span className="dot-online" />}{d.callsign && <b style={{ color: 'var(--accent)', marginRight: 6 }}>{d.callsign}</b>}{d.name}<div className="muted">{d.phone}</div></td>
                 <td>{d.car?.color} {d.car?.brand} {d.car?.model} {d.car?.year}<div className="muted">{d.car?.plate}</div></td>
                 <td>{(d.car?.classes ?? []).map((c: string) => CLASS_LABEL[c]).join(', ') || '—'}
                   {(d.services ?? ['TAXI']).some((x: string) => x !== 'TAXI') && <div className="muted">{(d.services ?? []).map((x: string) => SERVICE_RU[x]).join(' · ')} · мест {d.seats ?? 4}</div>}</td>
@@ -67,6 +67,7 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
   const { data: tx, reload: reloadTx } = useAsync(() => api<any[]>(`/admin/drivers/${driver.id}/transactions`), [driver.id]);
   const { data: docs, reload: reloadDocs } = useAsync(() => api<any[]>(`/admin/drivers/${driver.id}/documents`), [driver.id]);
   const [priority, setPriority] = useState<number>(driver.priority ?? 0);
+  const [callsign, setCallsign] = useState<string>(driver.callsign ?? '');
   const [mode, setMode] = useState<string>(driver.acceptMode ?? '');
   const [msg, setMsg] = useState('');
   const [services, setServices] = useState<string[]>(driver.services ?? ['TAXI']);
@@ -99,6 +100,10 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
     <Modal title={`${driver.name} · ${driver.car?.plate ?? ''}`} onClose={onClose}>
       {toast.node}
       <div className="kv">
+        <div>Позывной</div><div style={{ display: 'flex', gap: 8 }}>
+          <input value={callsign} onChange={(e) => setCallsign(e.target.value.toUpperCase())} placeholder="ST-101" style={{ width: 120 }} />
+          <button className="secondary" disabled={!callsign || callsign === driver.callsign} onClick={() => save({ callsign }, `Позывной ${callsign} сохранён`)}>Сохранить</button>
+        </div>
         <div>Телефон</div><div>{driver.phone}</div>
         <div>ВУ</div><div>{driver.licenseNumber}</div>
         <div>Регистрация</div><div>{fmt.dt(driver.createdAt)}</div>

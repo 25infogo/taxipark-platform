@@ -60,7 +60,9 @@ class LocationDto {
   @IsNumber() lat: number; @IsNumber() lng: number;
   @IsOptional() @IsNumber() heading?: number; @IsOptional() @IsNumber() speed?: number;
   @IsOptional() @IsNumber() accuracy?: number;
+  @IsOptional() @IsNumber() battery?: number;
 }
+class BreakDto { @IsBoolean() on: boolean; }
 class CarDto {
   @IsString() brand: string; @IsString() model: string; @IsString() color: string;
   @Matches(/^[0-9A-Z ]{6,12}$/i, { message: 'Госномер, например 01 A 123 BC' }) plate: string;
@@ -140,6 +142,7 @@ class DriverController {
   @Get('profile') profile(@CurrentUser() u: JwtUser) { return this.auth.me(u); }
   @Post('online') online(@CurrentUser() u: JwtUser) { return this.presence.goOnline(this.id(u)); }
   @Post('offline') offline(@CurrentUser() u: JwtUser) { return this.presence.goOffline(this.id(u)); }
+  @Post('break') setBreak(@CurrentUser() u: JwtUser, @Body() dto: BreakDto) { return this.presence.setBreak(this.id(u), dto.on); }
   /** REST-фолбэк для фоновой геолокации, когда сокет недоступен (iOS в фоне). */
   @Post('location') async location(@CurrentUser() u: JwtUser, @Body() dto: LocationDto) {
     await this.presence.updateLocation(this.id(u), dto); return { ok: true };
@@ -210,7 +213,9 @@ class DriverController {
   @Post('preorders/:id/take') take(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.takePreorder(this.id(u), id); }
   @Post('preorders/:id/release') release(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.releasePreorder(this.id(u), id); }
 
-  @Get('stats') stats(@CurrentUser() u: JwtUser) { return this.orders.driverStats(this.id(u)); }
+  @Get('stats') async stats(@CurrentUser() u: JwtUser) {
+    return { ...(await this.orders.driverStats(this.id(u))), breakSince: await this.presence.breakSince(this.id(u)) };
+  }
   @Get('transactions') transactions(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
     return this.db.select().from(driverTransactions).where(eq(driverTransactions.driverId, this.id(u)))
       .orderBy(desc(driverTransactions.createdAt)).limit(q.limit ?? 50).offset(q.offset ?? 0);

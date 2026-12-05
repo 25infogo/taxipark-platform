@@ -122,7 +122,7 @@ export default function Orders() {
 }
 
 
-function NewOrder({ onClose }: { onClose: () => void }) {
+export function NewOrder({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const { data: tariffs } = useAsync(() => api<any[]>('/tariffs'), []);
   const [f, setF] = useState({ phone: '+998', name: '', from: '', to: '', tariffId: '', comment: '', scheduledAt: '' });

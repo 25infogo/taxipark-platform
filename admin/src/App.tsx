@@ -19,6 +19,7 @@ import Places from './pages/Places';
 import PricingZones from './pages/PricingZones';
 import UpdatesButton from './UpdatesButton';
 import OperatorDashboard from './pages/OperatorDashboard';
+import { Reports, Topups } from './pages/Reports';
 import { BRAND, GreenItMark, Icon, Logo } from './brand';
 
 type Page = { id: string; label: string; el: JSX.Element | null; icon: string; admin?: boolean; group?: string; sub?: string };
@@ -29,11 +30,13 @@ const PAGES: Page[] = [
   { id: 'drivers', label: 'Водители', el: <Drivers />, icon: 'drivers' },
   { id: 'clients', label: 'Клиенты', el: <Clients />, icon: 'user' },
   { id: 'payouts', label: 'Расчёты и комиссия', el: <Payouts />, icon: 'coins' },
+  { id: 'topups', label: 'Пополнения', el: <Topups />, icon: 'topup' },
   { id: 'analytics', label: 'Аналитика', el: <Analytics />, icon: 'chart' },
   { id: 'support', label: 'Сообщения и поддержка', el: <Support />, icon: 'chat' },
   { id: 'broadcasts', label: 'Уведомления', el: <Broadcasts />, icon: 'bell' },
   { id: 'licenses', label: 'Лицензии', el: <Licenses />, icon: 'shield' },
   { id: 'routes', label: 'Межгород и линии', el: <RoutesPage />, icon: 'route' },
+  { id: 'reports', label: 'Отчёты', el: <Reports />, icon: 'report' },
   { id: 'tariffs', label: 'Тарифы', el: <Tariffs />, admin: true, icon: 'tag', group: 'Тарифы и настройки' },
   { id: 'pricing-zones', label: 'Ценовые зоны', el: <PricingZones />, icon: 'zone', group: 'Тарифы и настройки' },
   { id: 'zones', label: 'Зоны (надбавки)', el: <Zones />, admin: true, icon: 'zone', group: 'Тарифы и настройки' },
@@ -100,6 +103,7 @@ export default function App() {
   const [licPending, setLicPending] = useState(0);
   const [navCounts, setNavCounts] = useState({ orders: 0, drivers: 0 });
   const [meName, setMeName] = useState('');
+  const [menu, setMenu] = useState(false);
   useEffect(() => { location.hash = page; }, [page]);
   useEffect(() => {
     if (!auth.token) return;
@@ -111,7 +115,7 @@ export default function App() {
     lic(); s.on('license:new', lic); s.on('license:update', lic);
     const nav = () => Promise.all([
       api<any[]>('/admin/orders', { query: { status: 'SEARCHING,ASSIGNED,ARRIVED,IN_PROGRESS,NO_DRIVERS', limit: 100 } }),
-      api<any[]>('/admin/drivers/online'),
+      api<any[]>('/admin/drivers', { query: { status: 'APPROVED' } }),
     ]).then(([o, d]) => setNavCounts({ orders: o.length, drivers: d.length })).catch(() => null);
     nav(); s.on('order:update', nav); s.on('driver:status', nav);
     api('/me').then((m) => setMeName(m.name ?? m.phone)).catch(() => null);
@@ -134,6 +138,7 @@ export default function App() {
           return [head, (
             <a key={p.id} className={p.id === current.id ? 'active' : ''} onClick={() => setPage(p.id)}>
               <Icon name={p.icon} size={19} />{p.label}
+              {p.id === 'support' && connected && <i className="nav-dot" title="Связь с сервером есть — сообщения приходят сразу" />}
               {count > 0 && <span className={`nav-count ${p.id === 'drivers' ? 'muted-count' : ''}`}>{count}</span>}
             </a>
           )];
@@ -142,7 +147,7 @@ export default function App() {
         <a className="app-link" href="/download" target="_blank" rel="noreferrer"><Icon name="android" size={18} /> APK для водителей</a>
         <a className="app-link" href="/download" target="_blank" rel="noreferrer"><Icon name="link" size={18} /> Ссылка для клиентов</a>
         <div className="foot">
-          <div className="company"><GreenItMark /><div><b>{BRAND.company}</b><span>{BRAND.product}</span><span>{connected ? '● online' : '○ offline'}</span></div></div>
+          <div className="company"><GreenItMark /><div><b>{BRAND.company}</b><span>{BRAND.product}</span><span>v{__APP_VERSION__} · {connected ? '● online' : '○ offline'}</span></div></div>
           <a onClick={() => { auth.clear(); location.reload(); }}>Выйти</a>
         </div>
       </aside>
@@ -157,7 +162,18 @@ export default function App() {
           <div className="ph-right">
             <button className="icon-btn" title="Уведомления и рассылки" onClick={() => setPage('broadcasts')}><Icon name="bell" size={20} />{licPending > 0 && <span className="dot">{licPending}</span>}</button>
             <button className="icon-btn" title="Во весь экран" onClick={() => document.documentElement.requestFullscreen?.().catch(() => null)}><Icon name="apps" size={18} /></button>
-            <div className="who"><div className="ava"><Icon name="user" size={20} /></div><div><b>{isAdmin ? 'Администратор' : 'Оператор'}</b><span>{meName}</span></div></div>
+            <div className="who" onClick={() => setMenu(!menu)}>
+              <div className="ava"><Icon name="user" size={20} /></div>
+              <div><b>{isAdmin ? 'Администратор' : 'Оператор'}</b><span>{meName}</span></div>
+              <span className="chev-d">▾</span>
+              {menu && (
+                <div className="who-menu" onClick={(e) => e.stopPropagation()}>
+                  <a onClick={() => { setMenu(false); setPage('security'); }}><Icon name="shield" size={16} /> Безопасность и 2FA</a>
+                  <a onClick={() => { setMenu(false); setPage('apps'); }}><Icon name="apps" size={16} /> Приложения</a>
+                  <a onClick={() => { auth.clear(); location.reload(); }}><Icon name="link" size={16} /> Выйти</a>
+                </div>
+              )}
+            </div>
           </div>
         </div>
         <div className="topbar"><ModeSwitch /><PhoneLookup /><UpdatesButton go={setPage} /></div>

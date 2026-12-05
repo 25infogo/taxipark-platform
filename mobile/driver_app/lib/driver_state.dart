@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert';
@@ -335,6 +336,7 @@ class DriverState extends ChangeNotifier {
   Future<void> goOffline() async {
     await api.post('/driver/offline');
     online = false;
+    if (stats != null) stats = {...stats!, 'breakSince': null};
     offer = null;
     await _stopTracking();
     notifyListeners();
@@ -377,9 +379,30 @@ class DriverState extends ChangeNotifier {
     _heartbeat?.cancel();
   }
 
+  // заряд телефона: оператор видит его в панели (водитель с 5% скоро пропадёт со связи); опрос не чаще раза в минуту
+  final _battery = Battery();
+  int? _batteryLevel;
+  DateTime _batteryAt = DateTime(2000);
+  void _refreshBattery() {
+    if (DateTime.now().difference(_batteryAt).inSeconds < 60) return;
+    _batteryAt = DateTime.now();
+    _battery.batteryLevel.then((v) => _batteryLevel = v).catchError((_) => -1);
+  }
+
+  /// Перерыв: водитель остаётся на линии, но предложения и эфир не приходят.
+  int? get breakSince => stats?['breakSince'] as int?;
+  bool get onBreak => breakSince != null;
+  Future<void> setBreak(bool on) async {
+    final r = Map<String, dynamic>.from(await api.post('/driver/break', {'on': on}));
+    stats = {...?stats, 'breakSince': r['breakSince']};
+    notifyListeners();
+  }
+
   void _sendPosition(Position p, {bool force = false}) {
     position = p;
-    final body = {'lat': p.latitude, 'lng': p.longitude, 'heading': p.heading, 'speed': p.speed, 'accuracy': p.accuracy};
+    _refreshBattery();
+    final body = {'lat': p.latitude, 'lng': p.longitude, 'heading': p.heading, 'speed': p.speed, 'accuracy': p.accuracy,
+      if (_batteryLevel != null && _batteryLevel! >= 0) 'battery': _batteryLevel};
     if (rt.isConnected) {
       rt.emit('driver:location', body);
     } else if (force || DateTime.now().difference(_lastRestPing).inSeconds >= 5) {
