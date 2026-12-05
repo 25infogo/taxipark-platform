@@ -116,7 +116,7 @@ export class AppsService {
     // «Маршрут» — тоже водительское приложение: в группу водителей
     const chatId = r.app !== 'client' ? s.telegramDriversGroupId : s.telegramClientsGroupId;
     if (!chatId) throw new BadRequestException('Укажите id Telegram-группы в настройках');
-    const title = r.app === 'driver' ? 'TaxiPark Водитель' : r.app === 'route' ? 'TaxiPark Маршрут' : 'TaxiPark';
+    const title = r.app === 'driver' ? 'SuperTaxi Водитель' : r.app === 'route' ? 'SuperTaxi Маршрут' : 'SuperTaxi';
     const caption = `${title} ${r.version} (сборка ${r.build})${r.minBuild >= r.build ? '\nОбязательное обновление' : ''}`
       + `${r.changelog ? `\n\n${r.changelog}` : ''}\n\nСкачать: ${this.downloadUrl(r)}`;
     if (!(await this.tg.enabled())) {
@@ -215,7 +215,7 @@ class PublicController {
 
 /** Страница «Где моя машина» для родных — данные берутся из /api/share/:token каждые 10 секунд. */
 export const SHARE_PAGE = (token: string, mapsKey: string) => `<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>TaxiPark — поездка</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>SuperTaxi — поездка</title>
 ${mapsKey ? `<script src="https://api-maps.yandex.ru/2.1/?apikey=${mapsKey}&lang=ru_RU"></script>` : ''}
 <style>body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#21201f}#map{height:60vh;background:#eee}
 .p{padding:16px}.s{font-size:22px;font-weight:700}.m{color:#8c8c8c}</style></head><body><div id="map"></div>
@@ -248,9 +248,9 @@ const ICONS: Record<string, string> = {
   route: '<path d="M6 19V8a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11"/><path d="M6 13h12"/><circle cx="9" cy="16" r="1"/><circle cx="15" cy="16" r="1"/><path d="M4 21h16"/>',
 };
 const APP_INFO: { app: 'client' | 'driver' | 'route'; title: string; text: string }[] = [
-  { app: 'client', title: 'TaxiPark — для пассажиров', text: 'Такси по городу, межгород по местам или целиком, городские линии с остановками. Оплата наличными или картой.' },
-  { app: 'driver', title: 'TaxiPark Водитель', text: 'Для водителей такси: заказы рядом, эфир, навигатор, баланс и вывод денег через Telegram.' },
-  { app: 'route', title: 'TaxiPark Маршрут', text: 'Для водителей межгорода и городских линий (машины на 7+ мест): рейсы, заявки пассажиров, посадка по местам.' },
+  { app: 'client', title: 'SuperTaxi — для пассажиров', text: 'Такси по городу, межгород по местам или целиком, городские линии с остановками. Оплата наличными или картой.' },
+  { app: 'driver', title: 'SuperTaxi Водитель', text: 'Для водителей такси: заказы рядом, эфир, навигатор, баланс и вывод денег через Telegram.' },
+  { app: 'route', title: 'SuperTaxi Маршрут', text: 'Для водителей межгорода и городских линий (машины на 7+ мест): рейсы, заявки пассажиров, посадка по местам.' },
 ];
 
 async function downloadPage(apps: AppsService) {
@@ -272,7 +272,7 @@ async function downloadPage(apps: AppsService) {
     </article>`);
   }
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TaxiPark — скачать приложение</title><meta name="description" content="Приложения TaxiPark для пассажиров и водителей: такси, межгород и городские линии">
+<title>SuperTaxi — скачать приложение</title><meta name="description" content="Приложения SuperTaxi для пассажиров и водителей: такси, межгород и городские линии">
 <style>
 *{box-sizing:border-box}body{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#f5f4f2;margin:0;color:#21201f}
 header{background:#ffd400}.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
@@ -292,7 +292,7 @@ details{margin-top:12px;font-size:14px;color:#555}summary{cursor:pointer;font-we
 ol{margin:0;padding-left:22px;line-height:1.7}footer{color:#8c8c8c;font-size:13px;padding:0 0 32px}
 @media(max-width:860px){.grid{grid-template-columns:1fr;margin-top:-18px}.qr{display:none}h1{font-size:30px}.hero{padding:28px 0 38px}}
 </style></head><body>
-<header><div class="wrap hero"><div><span class="brand">TaxiPark</span>
+<header><div class="wrap hero"><div><span class="brand">SuperTaxi</span>
 <h1>Такси, межгород и городские линии — в одном приложении</h1>
 <p class="lead">Скачайте приложение для пассажира или для водителя. Установка с этой страницы, обновления приходят сами.</p></div>
 <div class="qr">${qr}<p>Наведите камеру телефона, чтобы открыть эту страницу на нём</p></div></div></header>
@@ -302,5 +302,5 @@ ol{margin:0;padding-left:22px;line-height:1.7}footer{color:#8c8c8c;font-size:13p
 <li>Откройте скачанный файл. Если телефон спросит — разрешите установку из этого источника (браузера или «Файлов»).</li>
 <li>Нажмите «Установить». Войдите по номеру телефона — код придёт в SMS.</li>
 </ol><p class="meta" style="text-align:left">Нужен Android 8.0 или новее. Новые версии приложение предложит установить само.</p></section>
-<footer>© TaxiPark</footer></main></body></html>`;
+<footer>© SuperTaxi</footer></main></body></html>`;
 }

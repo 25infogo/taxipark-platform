@@ -1,5 +1,5 @@
 // REST API заказов: клиент (/orders) и водитель (/driver).
-import { Body, Controller, Get, Injectable, Module, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Injectable, Module, Param, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min,
@@ -15,6 +15,7 @@ import { DispatchService } from '../core/dispatch.service';
 import { AuthService, AuthModule } from '../auth/auth.module';
 import { cars, drivers, driverTransactions, orderOffers, orders, users } from '../db/schema';
 import { OrdersService } from './orders.service';
+import { SurchargesService } from './surcharges.service';
 import { BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 
 class CreateOrderDto {
@@ -34,6 +35,7 @@ class CreateOrderDto {
   @IsOptional() @IsString() @MaxLength(60) passengerName?: string;
   @IsOptional() @Matches(/^\+998\d{9}$/, { message: 'Телефон пассажира в формате +998XXXXXXXXX' }) passengerPhone?: string;
 }
+class SurchargeDto { @IsString() @MaxLength(40) type: string; }
 class HomeDto {
   @IsBoolean() on: boolean;
   @IsNumber() lat: number; @IsNumber() lng: number;
@@ -58,7 +60,9 @@ class LocationDto {
   @IsNumber() lat: number; @IsNumber() lng: number;
   @IsOptional() @IsNumber() heading?: number; @IsOptional() @IsNumber() speed?: number;
   @IsOptional() @IsNumber() accuracy?: number;
+  @IsOptional() @IsNumber() battery?: number;
 }
+class BreakDto { @IsBoolean() on: boolean; }
 class CarDto {
   @IsString() brand: string; @IsString() model: string; @IsString() color: string;
   @Matches(/^[0-9A-Z ]{6,12}$/i, { message: 'Госномер, например 01 A 123 BC' }) plate: string;
@@ -106,6 +110,7 @@ class DriverController {
   constructor(
     private orders: OrdersService, private presence: PresenceService, private dispatch: DispatchService,
     private auth: AuthService, @InjectDb() private db: DB, private settings: SettingsService,
+    private surchargesSvc: SurchargesService,
   ) {}
 
   private id(u: JwtUser) {
@@ -137,6 +142,7 @@ class DriverController {
   @Get('profile') profile(@CurrentUser() u: JwtUser) { return this.auth.me(u); }
   @Post('online') online(@CurrentUser() u: JwtUser) { return this.presence.goOnline(this.id(u)); }
   @Post('offline') offline(@CurrentUser() u: JwtUser) { return this.presence.goOffline(this.id(u)); }
+  @Post('break') setBreak(@CurrentUser() u: JwtUser, @Body() dto: BreakDto) { return this.presence.setBreak(this.id(u), dto.on); }
   /** REST-фолбэк для фоновой геолокации, когда сокет недоступен (iOS в фоне). */
   @Post('location') async location(@CurrentUser() u: JwtUser, @Body() dto: LocationDto) {
     await this.presence.updateLocation(this.id(u), dto); return { ok: true };
@@ -183,6 +189,15 @@ class DriverController {
   @Post('orders/:id/arrived') arrived(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.arrived(this.id(u), id); }
   @Post('orders/:id/start') start(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.start(this.id(u), id); }
   @Post('orders/:id/complete') complete(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.complete(this.id(u), id); }
+
+  // SuperTaxi: доплаты (багаж и др.) — водитель отмечает кнопкой, сумма из тарифа
+  @Get('orders/:id/surcharges') surcharges(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.surchargesSvc.forDriver(this.id(u), id); }
+  @Post('orders/:id/surcharges') addSurcharge(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: SurchargeDto) {
+    return this.surchargesSvc.add(this.id(u), u.sub, id, dto.type);
+  }
+  @Delete('orders/:id/surcharges/:sid') removeSurcharge(@CurrentUser() u: JwtUser, @Param('id') id: string, @Param('sid') sid: string) {
+    return this.surchargesSvc.remove(this.id(u), u.sub, id, sid);
+  }
   @Post('orders/:id/cancel') cancel(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: CancelDto) {
     return this.orders.cancelByDriver(this.id(u), id, dto.reason);
   }
@@ -198,7 +213,9 @@ class DriverController {
   @Post('preorders/:id/take') take(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.takePreorder(this.id(u), id); }
   @Post('preorders/:id/release') release(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.releasePreorder(this.id(u), id); }
 
-  @Get('stats') stats(@CurrentUser() u: JwtUser) { return this.orders.driverStats(this.id(u)); }
+  @Get('stats') async stats(@CurrentUser() u: JwtUser) {
+    return { ...(await this.orders.driverStats(this.id(u))), breakSince: await this.presence.breakSince(this.id(u)) };
+  }
   @Get('transactions') transactions(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
     return this.db.select().from(driverTransactions).where(eq(driverTransactions.driverId, this.id(u)))
       .orderBy(desc(driverTransactions.createdAt)).limit(q.limit ?? 50).offset(q.offset ?? 0);
@@ -216,7 +233,7 @@ class OrdersScheduler {
 @Module({
   imports: [AuthModule],
   controllers: [ClientOrdersController, DriverController],
-  providers: [OrdersService, OrdersScheduler],
-  exports: [OrdersService],
+  providers: [OrdersService, OrdersScheduler, SurchargesService],
+  exports: [OrdersService, SurchargesService],
 })
 export class OrdersModule {}

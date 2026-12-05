@@ -1,0 +1,8 @@
+{
+  "name": "supertaxi-maps",
+  "private": true,
+  "description": "Генерация стилей MapLibre для своих векторных плиток Protomaps (light/dark × ru/uz)",
+  "type": "module",
+  "scripts": { "styles": "node make-styles.mjs" },
+  "dependencies": { "@protomaps/basemaps": "5.7.2" }
+}

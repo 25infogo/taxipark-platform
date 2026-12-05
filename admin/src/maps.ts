@@ -4,11 +4,20 @@
 import { api } from './api';
 
 export type LL = [number, number]; // [lat, lng]
-export type MarkerKind = 'free' | 'busy' | 'search' | 'nodrivers' | 'A' | 'B' | 'stop';
-export interface MapsConfig { provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number } }
+/** free — свободен, busy — на заказе, pause — перерыв («занят»), offline — не в сети (последняя точка) */
+export type MarkerKind = 'free' | 'busy' | 'pause' | 'offline' | 'search' | 'nodrivers' | 'A' | 'B' | 'stop';
+export type MarkerOpts = { onClick?: () => void };
+const CAR_KINDS: MarkerKind[] = ['free', 'busy', 'pause', 'offline'];
+/** Машинка сверху — значок водителя на карте панели (своя иконка, без чужих брендов). */
+const carSvg = (c: string) => `<svg width="30" height="30" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg"><circle cx="15" cy="15" r="14" fill="#0b1220" opacity=".55"/><path d="M7 17.5l1.6-4.6A2.5 2.5 0 0 1 11 11h8a2.5 2.5 0 0 1 2.4 1.9L23 17.5v4a1 1 0 0 1-1 1h-1.5a1 1 0 0 1-1-1V21h-9v.5a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1z" fill="${c}" stroke="#fff" stroke-width="1"/><path d="M9.6 16.5l1-3a1 1 0 0 1 1-.7h6.8a1 1 0 0 1 1 .7l1 3z" fill="#0b1220" opacity=".55"/><circle cx="10.5" cy="18.8" r="1.1" fill="#fff"/><circle cx="19.5" cy="18.8" r="1.1" fill="#fff"/></svg>`;
+export interface MapsConfig {
+  provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number };
+  /** SuperTaxi: свои векторные плитки Protomaps ({z}/{x}/{y}.mvt) */
+  tilesUrl?: string;
+}
 
 export interface PanelMap {
-  marker(id: string, p: LL, kind: MarkerKind, hint?: string): void;
+  marker(id: string, p: LL, kind: MarkerKind, hint?: string, opts?: MarkerOpts): void;
   remove(id: string): void;
   /** Удалить все объекты, id которых начинается с prefix ('' — все). */
   clear(prefix?: string): void;
@@ -42,6 +51,11 @@ export function loadMaps(): Promise<MapsConfig | null> {
       // Leaflet загружается только в режиме OSM — в остальных случаях не утяжеляет панель
       const [L] = await Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]);
       w.L = (L as any).default ?? L;
+      // protomaps-leaflet ищет глобальный L, поэтому грузится после Leaflet
+      const pm = await import('protomaps-leaflet');
+      osmTiles.leaflet = pm.leafletLayer as any;
+      osmTiles.url = c.tilesUrl;
+      osmTiles.dark = document.documentElement.dataset.theme === 'dark';
       return c;
     }
     if (c.provider === 'google') {
@@ -103,7 +117,7 @@ export async function geocode(text: string): Promise<{ address: string; lat: num
 
 // ---------------- Яндекс
 const Y_PRESET: Record<MarkerKind, string> = {
-  free: 'islands#greenAutoIcon', busy: 'islands#blueAutoIcon', search: 'islands#orangeCircleDotIcon',
+  free: 'islands#greenAutoIcon', busy: 'islands#yellowAutoIcon', pause: 'islands#redAutoIcon', offline: 'islands#grayAutoIcon', search: 'islands#orangeCircleDotIcon',
   nodrivers: 'islands#redCircleDotIcon', A: 'islands#yellowIcon', B: 'islands#blackIcon', stop: 'islands#blueCircleDotIcon',
 };
 
@@ -113,11 +127,13 @@ function yandexMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const objs = new Map<string, any>();
   const put = (id: string, o: any) => { if (objs.has(id)) map.geoObjects.remove(objs.get(id)); objs.set(id, o); map.geoObjects.add(o); };
   return {
-    marker(id, p, kind, hint) {
+    marker(id, p, kind, hint, opts) {
       const cur = objs.get(id);
-      if (cur?.geometry?.setCoordinates && cur.__kind === kind) { cur.geometry.setCoordinates(p); return; }
+      if (cur?.geometry?.setCoordinates && cur.__kind === kind) { cur.geometry.setCoordinates(p); cur.__click = opts?.onClick; return; }
       const o = new ym.Placemark(p, { hintContent: hint, iconContent: kind === 'A' ? 'А' : kind === 'B' ? 'Б' : undefined }, { preset: Y_PRESET[kind] });
-      o.__kind = kind; put(id, o);
+      o.__kind = kind; o.__click = opts?.onClick;
+      o.events.add('click', () => o.__click?.());
+      put(id, o);
     },
     remove(id) { const o = objs.get(id); if (o) { map.geoObjects.remove(o); objs.delete(id); } },
     clear(prefix = '') { for (const id of [...objs.keys()]) if (id.startsWith(prefix)) this.remove(id); },
@@ -148,7 +164,7 @@ function yandexMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
 }
 
 // ---------------- Google
-const G_COLOR: Record<MarkerKind, string> = { free: '#16a34a', busy: '#2563eb', search: '#f59e0b', nodrivers: '#dc2626', A: '#FFD400', B: '#21201F', stop: '#2563eb' };
+const G_COLOR: Record<MarkerKind, string> = { free: '#22c55e', busy: '#facc15', pause: '#ef4444', offline: '#9ca3af', search: '#f59e0b', nodrivers: '#dc2626', A: '#FFD400', B: '#21201F', stop: '#2563eb' };
 
 function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const g = (window as any).google.maps;
@@ -159,14 +175,18 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const put = (id: string, o: any) => { objs.get(id)?.setMap(null); objs.set(id, o); };
   const icon = (kind: MarkerKind) => (kind === 'A' || kind === 'B')
     ? { path: 'M12 2C7.6 2 4 5.6 4 10c0 6 8 12 8 12s8-6 8-12c0-4.4-3.6-8-8-8z', fillColor: G_COLOR[kind], fillOpacity: 1, strokeColor: '#21201F', strokeWeight: 1.5, scale: 1.6, anchor: new g.Point(12, 22), labelOrigin: new g.Point(12, 10) }
-    : { path: g.SymbolPath.CIRCLE, fillColor: G_COLOR[kind], fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2, scale: kind === 'free' || kind === 'busy' || kind === 'stop' ? 7 : 9 };
+    : CAR_KINDS.includes(kind)
+      ? { url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(carSvg(G_COLOR[kind]))}`, scaledSize: new g.Size(30, 30), anchor: new g.Point(15, 15) }
+      : { path: g.SymbolPath.CIRCLE, fillColor: G_COLOR[kind], fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2, scale: kind === 'stop' ? 7 : 9 };
   return {
-    marker(id, p, kind, hint) {
+    marker(id, p, kind, hint, opts) {
       const cur = objs.get(id);
-      if (cur?.__kind === kind) { cur.setPosition(ll(p)); return; }
+      if (cur?.__kind === kind) { cur.setPosition(ll(p)); cur.__click = opts?.onClick; return; }
       const m = new g.Marker({ map, position: ll(p), title: hint, icon: icon(kind),
         label: kind === 'A' ? { text: 'А', fontWeight: '700' } : kind === 'B' ? { text: 'Б', color: '#FFD400', fontWeight: '700' } : undefined });
-      m.__kind = kind; put(id, m);
+      m.__kind = kind; m.__click = opts?.onClick;
+      m.addListener('click', () => m.__click?.());
+      put(id, m);
     },
     remove(id) { objs.get(id)?.setMap(null); objs.delete(id); },
     clear(prefix = '') { for (const id of [...objs.keys()]) if (id.startsWith(prefix)) this.remove(id); },
@@ -205,12 +225,17 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
 }
 
 // ---------------- OpenStreetMap (Leaflet): бесплатно, без ключа
+const osmTiles: { url?: string; dark?: boolean; leaflet?: (o: any) => any } = {};
 function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const L = (window as any).L;
   const map = L.map(el, { zoomControl: true, doubleClickZoom: true }).setView(center, zoom);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank">Leaflet</a>');
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+  // SuperTaxi (Принцип I): подложка — свои векторные плитки Protomaps через protomaps-leaflet,
+  // а не tile.openstreetmap.org (правила OSMF запрещают нагрузку коммерческого приложения)
+  const tilesUrl = osmTiles.url ?? '/tiles/{z}/{x}/{y}.mvt';
+  osmTiles.leaflet!({
+    url: tilesUrl, flavor: osmTiles.dark ? 'dark' : 'light', lang: 'ru', maxDataZoom: 15,
+    attribution: '<a href="https://github.com/protomaps/basemaps" target="_blank">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
   }).addTo(map);
   const objs = new Map<string, any>();
   const put = (id: string, o: any) => { objs.get(id)?.remove(); objs.set(id, o.addTo(map)); };
@@ -218,17 +243,21 @@ function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
     const c = G_COLOR[kind];
     const html = kind === 'A' || kind === 'B'
       ? `<div style="width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${c};border:2px solid #21201F;display:flex;align-items:center;justify-content:center"><b style="transform:rotate(45deg);color:${kind === 'B' ? '#FFD400' : '#21201F'};font:700 13px sans-serif">${kind === 'A' ? 'А' : 'Б'}</b></div>`
+      : CAR_KINDS.includes(kind) ? carSvg(c)
       : `<div style="width:16px;height:16px;border-radius:50%;background:${c};border:2px solid #fff;box-shadow:0 0 0 1px #0003"></div>`;
     const big = kind === 'A' || kind === 'B';
-    return L.divIcon({ html, className: '', iconSize: big ? [26, 26] : [16, 16], iconAnchor: big ? [3, 26] : [8, 8] });
+    const car = CAR_KINDS.includes(kind);
+    return L.divIcon({ html, className: '', iconSize: big ? [26, 26] : car ? [30, 30] : [16, 16], iconAnchor: big ? [3, 26] : car ? [15, 15] : [8, 8] });
   };
   return {
-    marker(id, p, kind, hint) {
+    marker(id, p, kind, hint, opts) {
       const cur = objs.get(id);
-      if (cur?.__kind === kind) { cur.setLatLng(p); return; }
-      const m = L.marker(p, { icon: icon(kind), title: hint ?? '' });
+      if (cur?.__kind === kind) { cur.setLatLng(p); cur.__click = opts?.onClick; if (hint) cur.setTooltipContent?.(hint); return; }
+      const m = L.marker(p, { icon: icon(kind), title: '' });
       if (hint) m.bindTooltip(hint);
-      m.__kind = kind; put(id, m);
+      m.__kind = kind; m.__click = opts?.onClick;
+      m.on('click', () => m.__click?.());
+      put(id, m);
     },
     remove(id) { objs.get(id)?.remove(); objs.delete(id); },
     clear(prefix = '') { for (const id of [...objs.keys()]) if (id.startsWith(prefix)) this.remove(id); },

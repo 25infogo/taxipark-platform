@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:taxi_core/taxi_core.dart';
 
-/// Состояние приложения «TaxiPark Маршрут»: анкета, профиль, рейсы межгорода, проход по линии, геопозиция.
+/// Состояние приложения «SuperTaxi Маршрут»: анкета, профиль, рейсы межгорода, проход по линии, геопозиция.
 ///
 /// Логика:
 /// * анкета водителя общая с такси (/driver/register), но с услугами INTERCITY / LINE и числом мест;

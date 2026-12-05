@@ -37,9 +37,9 @@ class DriverApp extends StatelessWidget {
     final session = context.watch<Session>();
     context.watch<Lang>();
     return MaterialApp(
-      title: t('TaxiPark Водитель'),
+      title: t('SuperTaxi Водитель'),
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
+      theme: buildDriverTheme(),
       locale: Locale(Lang.code),
       supportedLocales: const [Locale('ru'), Locale('uz'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

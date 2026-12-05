@@ -1,16 +1,22 @@
-// Карты: переключатель Яндекс ↔ Google и серверные геосервисы Google.
+// Карты: переключатель OpenStreetMap ↔ Яндекс ↔ Google и серверные геосервисы.
+//
+// SuperTaxi 001 (Принцип I): по умолчанию — OpenStreetMap с собственными серверами (векторные плитки Protomaps,
+// OSRM, Nominatim; адреса — OSM_API_BASE, маршруты — OSRM_API_BASE, плитки — настройка tilesUrl).
+// Яндекс и Google — платная опция: администратор включает и выключает их в панели «Карты» в любой момент.
 //
 // Яндекс: приложения работают с MapKit напрямую, админ-панель — с JS API 2.1 (ключ из настроек или .env).
 // Google: карта в приложениях — Maps SDK (ключ Android/iOS вшивается при сборке), а маршруты, поиск адресов
 // и геокодер идут через этот сервер — серверный ключ Google не попадает в приложения, считается расход,
 // действует месячный предел запросов (googleMonthlyCap) и ограничение частоты на пользователя.
 import {
-  BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Injectable, Logger, Module, Param, Post, Put, Query,
+  BadRequestException, Body, Controller, Delete, Get, HttpException, HttpStatus, Injectable, Logger, Module, Param, Post, Put, Query,
 } from '@nestjs/common';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateNested, ArrayMaxSize, ArrayMinSize } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
-import { RedisService, SettingsService } from '../common/infra';
+import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
+import { and, eq, ilike, or, sql } from 'drizzle-orm';
+import { places, users } from '../db/schema';
 import { RealtimeService } from '../core/realtime';
 import { decryptCard as decrypt, encryptCard as encrypt } from '../finance/payout';
 
@@ -29,7 +35,21 @@ const CENTER = { lat: 39.7747, lng: 64.4286 };
 class PointDto { @IsNumber() @Min(-90) @Max(90) lat: number; @IsNumber() @Min(-180) @Max(180) lng: number; }
 class RouteDto {
   @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => PointDto) points: PointDto[];
+  @IsOptional() @IsBoolean() steps?: boolean; // пошаговые подсказки манёвров (экран заказа водителя)
 }
+class PlaceDto {
+  @IsOptional() @IsString() @MaxLength(120) nameRu?: string;
+  @IsOptional() @IsString() @MaxLength(120) nameUz?: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) @ArrayMaxSize(20) aliases?: string[];
+  @IsOptional() @IsNumber() @Min(-90) @Max(90) lat?: number;
+  @IsOptional() @IsNumber() @Min(-180) @Max(180) lng?: number;
+  @IsOptional() @IsString() @MaxLength(40) kind?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+/** Свои картографические серверы заданы? Без них в режиме OSM используются публичные серверы OpenStreetMap,
+ *  чьи правила запрещают нагрузку коммерческого приложения — это видно в «Системе» и в панели. */
+export const ownOsmConfigured = () => !!process.env.OSM_API_BASE && !!process.env.OSRM_API_BASE;
 class MapsSettingsDto {
   @IsOptional() @IsIn(['yandex', 'google', 'osm']) provider?: 'yandex' | 'google' | 'osm';
   @IsOptional() @IsString() @MaxLength(100) yandexJsKey?: string;
@@ -59,7 +79,19 @@ export function decodePolyline(s: string) {
 export class GoogleGeoService {
   private log = new Logger('GoogleGeo');
   private keyCache: { v: string | null; at: number } = { v: null, at: 0 };
-  constructor(private settings: SettingsService, private redis: RedisService, private rt: RealtimeService) {}
+  constructor(private settings: SettingsService, private redis: RedisService, private rt: RealtimeService, @InjectDb() private db: DB) {}
+
+  /** Язык ответов геокодера — язык пользователя (ru/uz), кэш в Redis на 10 минут. */
+  async userLang(userId?: string): Promise<'ru' | 'uz'> {
+    if (!userId) return 'ru';
+    const k = `geo:lang:${userId}`;
+    const cached = await this.redis.get(k);
+    if (cached === 'ru' || cached === 'uz') return cached;
+    const [u] = await this.db.select({ l: users.language }).from(users).where(eq(users.id, userId));
+    const lang = u?.l === 'uz' ? 'uz' : 'ru';
+    await this.redis.set(k, lang, 'EX', 600);
+    return lang;
+  }
 
   private month = () => new Date().toISOString().slice(0, 7);
 
@@ -179,9 +211,9 @@ export class GoogleGeoService {
     if (n > 60) throw new HttpException('Слишком много запросов к поиску адресов, подождите минуту', HttpStatus.TOO_MANY_REQUESTS);
   }
 
-  private async osmGet(url: string): Promise<any> {
+  private async osmGet(url: string, lang: 'ru' | 'uz' = 'ru'): Promise<any> {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': 'TaxiPark/1.0 (taxi dispatcher)', Accept: 'application/json', 'Accept-Language': 'ru' },
+      const res = await fetch(url, { headers: { 'User-Agent': 'SuperTaxi/1.0 (taxi dispatcher)', Accept: 'application/json', 'Accept-Language': lang === 'uz' ? 'uz,ru' : 'ru,uz' },
         signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new HttpException(`Сервис карт OpenStreetMap ответил ошибкой ${res.status}`, HttpStatus.BAD_GATEWAY);
       return await res.json();
@@ -202,18 +234,34 @@ export class GoogleGeoService {
     return { title, subtitle: [street !== title ? street : '', place].filter(Boolean).join(', ') || null };
   }
 
-  private async osmSearch(q: string, limit: number) {
+  /** Справочник популярных мест (ориентиры, которые плохо ищутся в OSM): совпадение по названию RU/UZ или синониму. */
+  async placesSearch(q: string, limit: number, lang: 'ru' | 'uz' = 'ru') {
+    const like = `%${q.trim().replace(/[%_\\]/g, '')}%`;
+    const rows = await this.db.select().from(places).where(and(eq(places.active, true), or(
+      ilike(places.nameRu, like), ilike(places.nameUz, like),
+      sql`exists (select 1 from unnest(${places.aliases}) a where a ilike ${like})`,
+    ))).limit(limit);
+    return rows.map((p) => ({
+      title: lang === 'uz' ? p.nameUz : p.nameRu, subtitle: lang === 'uz' ? p.nameRu : p.nameUz,
+      lat: p.lat, lng: p.lng, source: 'place' as const,
+    }));
+  }
+
+  private async osmSearch(q: string, limit: number, lang: 'ru' | 'uz' = 'ru') {
+    const own = await this.placesSearch(q, limit, lang);
+    if (own.length >= limit) return own;
     const box = `&viewbox=${BOX.sw[1]},${BOX.ne[0]},${BOX.ne[1]},${BOX.sw[0]}`;
-    const url = (bounded: boolean) => this.nominatim(`/search?format=jsonv2&addressdetails=1&limit=${limit}&countrycodes=uz&q=${encodeURIComponent(q)}${box}${bounded ? '&bounded=1' : ''}`);
-    let list: any[] = await this.osmGet(url(true));          // сначала Бухарская область
-    if (!list.length) list = await this.osmGet(url(false));  // затем весь Узбекистан
-    return list.map((r) => ({ ...this.osmTitle(r), lat: Number(r.lat), lng: Number(r.lon) }));
+    const url = (bounded: boolean) => this.nominatim(`/search?format=jsonv2&addressdetails=1&limit=${limit}&countrycodes=uz&accept-language=${lang}&q=${encodeURIComponent(q)}${box}${bounded ? '&bounded=1' : ''}`);
+    let list: any[] = await this.osmGet(url(true), lang);          // сначала Бухарская область
+    if (!list.length) list = await this.osmGet(url(false), lang);  // затем весь Узбекистан
+    const osm = list.map((r) => ({ ...this.osmTitle(r), lat: Number(r.lat), lng: Number(r.lon), source: 'osm' as const }));
+    return [...own, ...osm].slice(0, limit);
   }
 
   /** Адрес → точка (панель: резерв, когда геокодер Яндекса отказал, и основной поиск в режиме OSM). */
   async osm(q: string, userId?: string) {
     await this.osmLimit(userId);
-    const [r] = await this.osmSearch(q, 1);
+    const [r] = await this.osmSearch(q, 1, await this.userLang(userId));
     return r ? { address: [r.title, r.subtitle].filter(Boolean).join(', '), lat: r.lat, lng: r.lng } : null;
   }
 
@@ -221,29 +269,38 @@ export class GoogleGeoService {
   async osmSuggest(q: string, userId?: string) {
     if (q.trim().length < 3) return [];
     await this.osmLimit(userId);
-    return this.osmSearch(q, 6);
+    return this.osmSearch(q, 6, await this.userLang(userId));
   }
 
   /** Точка → адрес. */
   async osmReverse(lat: number, lng: number, userId?: string) {
     await this.osmLimit(userId);
-    const r = await this.osmGet(this.nominatim(`/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`));
+    const lang = await this.userLang(userId);
+    const r = await this.osmGet(this.nominatim(`/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=${lang}&lat=${lat}&lon=${lng}`), lang);
     if (!r || r.error) return { address: null };
     const t = this.osmTitle(r);
     return { address: t.title };
   }
 
   /** Автомобильный маршрут через OSRM. */
-  async osmRoute(points: { lat: number; lng: number }[], userId?: string) {
+  async osmRoute(points: { lat: number; lng: number }[], userId?: string, withSteps = false) {
     await this.osmLimit(userId);
     const base = process.env.OSRM_API_BASE ?? 'https://router.project-osrm.org';
     const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
-    const r = await this.osmGet(`${base}/route/v1/driving/${coords}?overview=full&geometries=geojson`);
+    const r = await this.osmGet(`${base}/route/v1/driving/${coords}?overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`);
     const route = r?.routes?.[0];
     if (!route) return null;
     return {
       points: route.geometry.coordinates.map(([lng, lat]: number[]) => ({ lat, lng })),
       distanceM: Math.round(route.distance), durationS: Math.round(route.duration),
+      // манёвры для водителя: тип (turn, roundabout…), направление (left, right…), улица, расстояние до следующего
+      ...(withSteps ? {
+        steps: (route.legs ?? []).flatMap((leg: any) => (leg.steps ?? []).map((st: any) => ({
+          type: st.maneuver?.type, modifier: st.maneuver?.modifier ?? null, exit: st.maneuver?.exit ?? null,
+          name: st.name || null, distanceM: Math.round(st.distance), durationS: Math.round(st.duration),
+          lat: st.maneuver?.location?.[1], lng: st.maneuver?.location?.[0],
+        }))),
+      } : {}),
     };
   }
 
@@ -282,17 +339,28 @@ export class GoogleGeoService {
 
 @Controller()
 export class MapsController {
-  constructor(private g: GoogleGeoService, private settings: SettingsService) {}
+  constructor(private g: GoogleGeoService, private settings: SettingsService, @InjectDb() private db: DB) {}
 
   /** Публичная конфигурация карты для админ-панели и приложений (браузерные ключи публичны по своей природе). */
   @Get('maps/config')
   async config(@Query('load') load?: string) {
     const s = await this.settings.get();
     if (load && s.mapProvider === 'google') await this.g.count('dynamicMaps');
+    // адреса плиток и стилей — абсолютные, чтобы приложения могли грузить их напрямую
+    const origin = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
+    const abs = (u: string) => (u.startsWith('/') ? `${origin}${u}` : u);
+    const tilesUrl = abs(s.tilesUrl || '/tiles/{z}/{x}/{y}.mvt');
+    const tilesBase = tilesUrl.replace(/\/\{z\}.*$/, '');
     return {
       provider: s.mapProvider, center: CENTER, box: BOX,
       yandexJsKey: s.yandexJsKey || process.env.YANDEX_JS_KEY || '',
       googleJsKey: s.googleJsKey || '',
+      // SuperTaxi: свои векторные плитки Protomaps и стили MapLibre (light/dark × ru/uz)
+      tilesUrl, styleUrls: {
+        light: { ru: `${tilesBase}/styles/light-ru.json`, uz: `${tilesBase}/styles/light-uz.json` },
+        dark: { ru: `${tilesBase}/styles/dark-ru.json`, uz: `${tilesBase}/styles/dark-uz.json` },
+      },
+      ownServers: ownOsmConfigured(),
     };
   }
 
@@ -327,7 +395,40 @@ export class MapsController {
   }
 
   @Post('geo/osm/route') @Auth()
-  osmRoute(@CurrentUser() u: JwtUser, @Body() dto: RouteDto) { return this.g.osmRoute(dto.points, u.sub); }
+  osmRoute(@CurrentUser() u: JwtUser, @Body() dto: RouteDto) { return this.g.osmRoute(dto.points, u.sub, !!dto.steps); }
+
+  // ---------- справочник мест (ориентиры)
+  @Get('admin/places') @Auth('ADMIN', 'DISPATCHER')
+  listPlaces(@Query('q') q?: string) {
+    const like = q ? `%${q.replace(/[%_\\]/g, '')}%` : null;
+    return this.db.select().from(places).where(like ? or(ilike(places.nameRu, like), ilike(places.nameUz, like)) : undefined)
+      .orderBy(places.nameRu).limit(500);
+  }
+
+  @Post('admin/places') @Auth('ADMIN', 'DISPATCHER')
+  async addPlace(@CurrentUser() u: JwtUser, @Body() dto: PlaceDto) {
+    if (!dto.nameRu || !dto.nameUz || dto.lat === undefined || dto.lng === undefined) {
+      throw new BadRequestException('Укажите название на русском и узбекском и точку на карте');
+    }
+    const [row] = await this.db.insert(places).values({
+      nameRu: dto.nameRu, nameUz: dto.nameUz, aliases: dto.aliases ?? [], lat: dto.lat, lng: dto.lng, kind: dto.kind, createdById: u.sub,
+    }).returning();
+    return row;
+  }
+
+  @Put('admin/places/:id') @Auth('ADMIN', 'DISPATCHER')
+  async updatePlace(@Param('id') id: string, @Body() dto: PlaceDto) {
+    const patch = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
+    const [row] = await this.db.update(places).set(patch).where(eq(places.id, id)).returning();
+    if (!row) throw new BadRequestException('Место не найдено');
+    return row;
+  }
+
+  @Delete('admin/places/:id') @Auth('ADMIN', 'DISPATCHER')
+  async deletePlace(@Param('id') id: string) {
+    await this.db.delete(places).where(eq(places.id, id));
+    return { ok: true };
+  }
 
   @Get('geo/reverse') @Auth()
   reverse(@CurrentUser() u: JwtUser, @Query('lat') lat: string, @Query('lng') lng: string) {

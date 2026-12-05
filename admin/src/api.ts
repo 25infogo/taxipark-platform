@@ -37,7 +37,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   });
   let res = await doFetch();
   if (res.status === 401 && !path.startsWith('/auth') && (await refresh())) res = await doFetch();
-  if (res.status === 401) { auth.clear(); location.reload(); }
+  // для /auth/* (вход, код 2FA) 401 — обычная ошибка формы, а не истёкшая сессия
+  if (res.status === 401 && !path.startsWith('/auth')) { auth.clear(); location.reload(); }
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch {

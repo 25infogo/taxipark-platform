@@ -111,6 +111,21 @@ done
 say "Начальные данные: тарифы, направления, администратор..."
 $COMPOSE exec -T api node dist/seed.js
 
+# ---------------------------------------------------------------- 4.1 Свои карты (SuperTaxi, Принцип I)
+# Плитки, маршруты и поиск адресов на этом сервере вместо публичных серверов OpenStreetMap и платных API.
+if [ -e infra/maps/data/tiles/current ]; then
+  say "Свои карты уже установлены — обновление: infra/maps/update-maps.sh"
+  COMPOSE="$COMPOSE -f docker-compose.maps.yml"
+else
+  read -rp "Установить свои карты сейчас? Нужно ~4 ГБ RAM и ~40 ГБ диска, импорт адресов 30–90 минут [Y/n]: " MAPS
+  if [ "${MAPS:-Y}" != "n" ] && [ "${MAPS:-Y}" != "N" ]; then
+    PUBLIC_URL="https://$DOMAIN" bash infra/maps/install-maps.sh || warn "Карты не установлены — запустите позже: sudo bash infra/maps/install-maps.sh"
+    [ -e infra/maps/data/tiles/current ] && COMPOSE="$COMPOSE -f docker-compose.maps.yml"
+  else
+    warn "Карты пропущены. Установить позже: sudo bash infra/maps/install-maps.sh"
+  fi
+fi
+
 # ---------------------------------------------------------------- 5. Резервные копии
 chmod +x backup-vps.sh update-vps.sh 2>/dev/null || true
 CRON="15 3 * * * cd $(pwd) && ./backup-vps.sh >> /var/log/taxipark-backup.log 2>&1"

@@ -1,16 +1,17 @@
 // API админ-панели и диспетчерской.
 import {
-  BadRequestException, Body, Controller, Delete, Get, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
+  BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
 } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import type { Response } from 'express';
 import ExcelJS from 'exceljs';
 import { RealtimeService } from '../core/realtime';
 import { Type } from 'class-transformer';
 import {
-  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, Min, ValidateNested,
+  IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
-import { and, desc, eq, gte, ilike, inArray, lte, or, sql, SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, SQL } from 'drizzle-orm';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
 import { DB, InjectDb, SettingsService } from '../common/infra';
 import { WalletService, PointDto, PricingService } from '../billing/billing.module';
@@ -18,6 +19,8 @@ import { PresenceService } from '../core/presence.service';
 import { DispatchService } from '../core/dispatch.service';
 import { OrdersModule } from '../orders/orders.module';
 import { OrdersService } from '../orders/orders.service';
+import { PushService } from '../notifications/notifications';
+import { PricingZonesController, SurchargesAdminController } from './pricing-zones.controller';
 import {
   cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
@@ -42,9 +45,11 @@ class DispatcherOrderDto {
   @IsOptional() @IsISO8601() scheduledAt?: string;
 }
 class AssignDto { @IsString() driverId: string; }
-class CancelDto { @IsOptional() @IsString() reason?: string; }
+// FR-021: действия оператора над заказами и людьми — только с причиной (пишется в журнал аудита)
+class CancelDto { @IsString() @MinLength(3, { message: 'Укажите причину (не короче 3 символов)' }) reason: string; }
 class DriverPatchDto {
   @IsOptional() @IsIn(['PENDING', 'APPROVED', 'BLOCKED']) status?: 'PENDING' | 'APPROVED' | 'BLOCKED';
+  @IsOptional() @IsString() reason?: string; // обязательно при блокировке
   @IsOptional() @IsInt() @Min(0) @Max(100) priority?: number;
   /** null — общий режим парка */
   @IsOptional() @IsIn(['AUTO', 'AIR', 'HYBRID', null]) acceptMode?: 'AUTO' | 'AIR' | 'HYBRID' | null;
@@ -54,6 +59,8 @@ class DriverPatchDto {
   @IsOptional() @IsArray() @IsIn(['TAXI', 'INTERCITY', 'LINE'], { each: true }) services?: string[];
   @IsOptional() @IsString() lineId?: string | null;
   @IsOptional() @IsInt() @Min(1) @Max(20) seats?: number;
+  /** позывной: 2–10 символов, латиница, цифры, дефис (ST-101) */
+  @IsOptional() @Matches(/^[A-Z0-9-]{2,10}$/i, { message: 'Позывной: 2–10 символов — латиница, цифры, дефис' }) callsign?: string;
 }
 class BalanceDto {
   @IsInt() amount: number;
@@ -93,7 +100,7 @@ class StaffDto {
   @IsString() password: string;
   @IsIn(['ADMIN', 'DISPATCHER']) role: 'ADMIN' | 'DISPATCHER';
 }
-class BlockDto { @IsBoolean() blocked: boolean; }
+class BlockDto { @IsBoolean() blocked: boolean; @IsOptional() @IsString() reason?: string; }
 class ModeDto { @IsIn(['AUTO', 'AIR', 'HYBRID']) mode: 'AUTO' | 'AIR' | 'HYBRID'; }
 class BonusDto { @IsInt() amount: number; @IsOptional() @IsString() comment?: string; }
 class ZoneDto {
@@ -105,13 +112,38 @@ class ZoneDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
+/** FR-025: баланс водителя должен совпадать с суммой его операций. Расхождение — сигнал в панель. */
+@Injectable()
+export class BalanceCheckService {
+  private log = new Logger('BalanceCheck');
+  constructor(@InjectDb() private db: DB, private rt: RealtimeService) {}
+
+  async check(driverId?: string) {
+    const rows = await this.db.select({
+      driverId: drivers.id, balance: drivers.balance,
+      // имена таблиц явно: внутри sql`` Drizzle может вывести колонку без таблицы, и подзапрос сравнит не то
+      sum: sql<number>`coalesce((select sum(dt.amount) from driver_transactions dt where dt.driver_id = "drivers"."id"), 0)::int`,
+    }).from(drivers).where(driverId ? eq(drivers.id, driverId) : undefined);
+    return rows.map((r) => ({ ...r, sumOfTransactions: r.sum, diff: r.balance - r.sum, ok: r.balance === r.sum }));
+  }
+
+  @Cron('30 3 * * *')
+  async daily() {
+    const bad = (await this.check()).filter((r) => !r.ok);
+    if (!bad.length) return;
+    this.log.error(`Баланс не совпадает с операциями у ${bad.length} водителей`);
+    this.rt.toAdmins('finance:alert', { type: 'balance_mismatch', drivers: bad.map((b) => ({ driverId: b.driverId, diff: b.diff })) });
+  }
+}
+
 @Controller('admin')
 @Auth('ADMIN', 'DISPATCHER')
 class AdminController {
   constructor(
     @InjectDb() private db: DB, private orders: OrdersService, private dispatch: DispatchService,
     private presence: PresenceService, private wallet: WalletService, private settings: SettingsService,
-    private pricing: PricingService, private rt: RealtimeService,
+    private pricing: PricingService, private rt: RealtimeService, private push: PushService,
+    private balanceCheck: BalanceCheckService,
   ) {}
 
   /** Пересчитать режим/эфир всем водителям на линии (после смены настроек парка). */
@@ -156,9 +188,33 @@ class AdminController {
     }).from(orders);
     const online = await this.presence.onlineDrivers();
     const [pending] = await this.db.select({ n: sql<number>`count(*)::int` }).from(drivers).where(eq(drivers.status, 'PENDING'));
+    // SuperTaxi/SUPERTAXI: показатели для сводки оператора
+    const yesterday = new Date(since.getTime() - 86400_000);
+    const [kpi] = await this.db.select({
+      clients: sql<number>`count(distinct ${orders.clientId})::int`,
+      inProgress: sql<number>`count(*) filter (where ${orders.status} in ('SEARCHING','ASSIGNED','ARRIVED','IN_PROGRESS','SCHEDULED'))::int`,
+      avgPickupMin: sql<number>`coalesce(round(avg(extract(epoch from (${orders.arrivedAt} - ${orders.assignedAt})) / 60) filter (where ${orders.arrivedAt} is not null and ${orders.assignedAt} is not null)::numeric, 1), 0)::float`,
+      avgTripKm: sql<number>`coalesce(round(avg(${orders.actualDistanceM}) filter (where ${orders.status}='COMPLETED' and ${orders.actualDistanceM} > 0)::numeric / 1000, 1), 0)::float`,
+    }).from(orders).where(gte(orders.createdAt, since));
+    const [prev] = await this.db.select({
+      total: sql<number>`count(*)::int`, clients: sql<number>`count(distinct ${orders.clientId})::int`,
+    }).from(orders).where(and(gte(orders.createdAt, yesterday), lte(orders.createdAt, new Date(Date.now() - 86400_000))));
+    const [rating] = await this.db.select({ r: sql<number>`coalesce(round(avg(${orders.clientRating})::numeric, 1), 0)::float` })
+      .from(orders).where(gte(orders.createdAt, new Date(Date.now() - 30 * 86400_000)));
+    const [approved] = await this.db.select({ n: sql<number>`count(*)::int` }).from(drivers).where(eq(drivers.status, 'APPROVED'));
+    const byHour = await this.db.select({ // часы по Ташкенту
+      hour: sql<number>`extract(hour from ${orders.createdAt} at time zone 'Asia/Tashkent')::int`, orders: sql<number>`count(*)::int`,
+    }).from(orders).where(gte(orders.createdAt, since)).groupBy(sql`1`).orderBy(sql`1`);
     return {
-      today, active,
-      drivers: { online: online.length, free: online.filter((d) => !d.busy).length, pendingApproval: pending.n },
+      today: { ...today, clients: kpi.clients, inProgress: kpi.inProgress, avgPickupMin: kpi.avgPickupMin, avgTripKm: kpi.avgTripKm },
+      // рост к тому же времени вчера, %
+      growth: {
+        orders: prev.total ? Math.round(((today.total - prev.total) / prev.total) * 100) : null,
+        clients: prev.clients ? Math.round(((kpi.clients - prev.clients) / prev.clients) * 100) : null,
+      },
+      rating30d: rating.r, byHour,
+      active,
+      drivers: { online: online.length, free: online.filter((d) => !d.busy).length, pendingApproval: pending.n, approved: approved.n },
     };
   }
 
@@ -249,6 +305,24 @@ class AdminController {
     return { ok: true };
   }
 
+  /** Снять водителя с заказа: заказ возвращается в поиск без этого водителя (FR-021). */
+  @Post('orders/:id/unassign')
+  async unassign(@Param('id') id: string, @Body() dto: CancelDto) {
+    const [o] = await this.db.select().from(orders).where(eq(orders.id, id));
+    if (!o || !o.driverId || !['ASSIGNED', 'ARRIVED'].includes(o.status)) {
+      throw new BadRequestException('Снять водителя можно только до начала поездки');
+    }
+    await this.presence.setBusy(o.driverId, null, id);
+    const [du] = await this.db.select({ fcm: users.fcmToken }).from(users)
+      .innerJoin(drivers, eq(drivers.userId, users.id)).where(eq(drivers.id, o.driverId));
+    await this.push.send(du?.fcm, 'Вас сняли с заказа', `Заказ №${o.number}: ${dto.reason}`, { type: 'order', orderId: id });
+    // для водителя заказ закрыт (как отмена диспетчером), для клиента — снова поиск
+    const view = await this.orders.getForUser(id, { sub: '', role: 'ADMIN' });
+    this.rt.toDriver(o.driverId, 'order:update', { ...view, status: 'CANCELLED', cancelledBy: 'DISPATCHER', cancelReason: dto.reason, client: null });
+    await this.dispatch.startSearch(id, o.driverId);
+    return { ok: true };
+  }
+
   @Post('orders/:id/cancel')
   async cancel(@Param('id') id: string, @Body() dto: CancelDto) {
     const [o] = await this.db.select().from(orders).where(eq(orders.id, id));
@@ -265,10 +339,11 @@ class AdminController {
     if (status) conds.push(eq(drivers.status, status as any));
     if (search) conds.push(or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`), ilike(cars.plate, `%${search}%`))!);
     return this.db.select({
-      id: drivers.id, status: drivers.status, balance: drivers.balance, online: drivers.online,
+      id: drivers.id, callsign: drivers.callsign, status: drivers.status, balance: drivers.balance, online: drivers.online,
+      photoDocId: sql<string | null>`(select dd.id from driver_documents dd where dd.driver_id = "drivers"."id" and dd.type = 'SELFIE' limit 1)`,
       commissionPercent: drivers.commissionPercent, completedOrders: drivers.completedOrders,
       acceptedOffers: drivers.acceptedOffers, declinedOffers: drivers.declinedOffers, licenseNumber: drivers.licenseNumber,
-      createdAt: drivers.createdAt, lastSeenAt: drivers.lastSeenAt,
+      createdAt: drivers.createdAt, lastSeenAt: drivers.lastSeenAt, lastLat: drivers.lastLat, lastLng: drivers.lastLng,
       priority: drivers.priority, acceptMode: drivers.acceptMode, docsStatus: drivers.docsStatus,
       services: drivers.services, lineId: drivers.lineId, seats: cars.seats,
       taxiLicenseStatus: drivers.taxiLicenseStatus, taxiLicenseNumber: drivers.taxiLicenseNumber, taxiLicenseExpiresAt: drivers.taxiLicenseExpiresAt,
@@ -282,9 +357,30 @@ class AdminController {
 
   @Get('drivers/online') online() { return this.presence.onlineDrivers(); }
 
+  /** Пополнения балансов водителей (картой Click/Payme и оператором) за период — раздел «Пополнения». */
+  @Get('topups')
+  async topups(@Query('from') from?: string, @Query('to') to?: string) {
+    const f = from ? new Date(from) : new Date(Date.now() - 7 * 86400_000);
+    const t = to ? new Date(to) : new Date();
+    const rows = await this.db.select({
+      id: driverTransactions.id, createdAt: driverTransactions.createdAt, amount: driverTransactions.amount,
+      balanceAfter: driverTransactions.balanceAfter, comment: driverTransactions.comment, driverId: drivers.id,
+      callsign: drivers.callsign, name: users.name, phone: users.phone,
+    }).from(driverTransactions).innerJoin(drivers, eq(drivers.id, driverTransactions.driverId)).innerJoin(users, eq(users.id, drivers.userId))
+      .where(and(eq(driverTransactions.type, 'TOPUP'), gte(driverTransactions.createdAt, f), lte(driverTransactions.createdAt, t)))
+      .orderBy(desc(driverTransactions.createdAt)).limit(300);
+    const byCard = rows.filter((r) => /картой/i.test(r.comment ?? ''));
+    return {
+      rows: rows.map((r) => ({ ...r, source: /картой/i.test(r.comment ?? '') ? 'CARD' : 'OPERATOR' })),
+      total: rows.reduce((a, r) => a + r.amount, 0), count: rows.length,
+      card: byCard.reduce((a, r) => a + r.amount, 0), operator: rows.reduce((a, r) => a + r.amount, 0) - byCard.reduce((a, r) => a + r.amount, 0),
+    };
+  }
+
   @Patch('drivers/:id')
   async patchDriver(@Param('id') id: string, @Body() dto: DriverPatchDto) {
-    const { classes, seats, ...all } = dto;
+    const { classes, seats, reason, ...all } = dto;
+    if (dto.status === 'BLOCKED' && !(reason && reason.trim().length >= 3)) throw new BadRequestException('Укажите причину блокировки');
     // услуги и машина: линия — только 7+ мест (настройка lineMinSeats)
     if (dto.services?.includes('LINE') || seats) {
       const [cur] = await this.db.select({ services: drivers.services, seats: cars.seats }).from(drivers)
@@ -297,7 +393,13 @@ class AdminController {
     }
     // в DTO незаданные поля присутствуют со значением undefined — обновляем только переданные
     const rest = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+    if (typeof rest.callsign === 'string') {
+      rest.callsign = rest.callsign.toUpperCase();
+      const [taken] = await this.db.select({ id: drivers.id }).from(drivers).where(and(eq(drivers.callsign, rest.callsign), ne(drivers.id, id)));
+      if (taken) throw new ConflictException(`Позывной ${rest.callsign} уже занят`);
+    }
     if (Object.keys(rest).length) await this.db.update(drivers).set(rest).where(eq(drivers.id, id));
+    if (dto.status === 'APPROVED') await this.presence.ensureCallsign(id);
     if (classes) await this.db.update(cars).set({ classes }).where(eq(cars.driverId, id));
     if (seats) await this.db.update(cars).set({ seats }).where(eq(cars.driverId, id));
     // водитель без услуги «Такси» не должен оставаться на линии такси
@@ -309,9 +411,19 @@ class AdminController {
 
   @Post('drivers/:id/balance')
   async balance(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: BalanceDto) {
+    if (dto.type !== 'TOPUP' && !(dto.comment && dto.comment.trim().length >= 3)) {
+      throw new BadRequestException('Для корректировки и выплаты укажите причину в комментарии');
+    }
     const amount = dto.type === 'PAYOUT' ? -Math.abs(dto.amount) : dto.type === 'TOPUP' ? Math.abs(dto.amount) : dto.amount;
     const balance = await this.wallet.driverTx(this.db, id, dto.type, amount, undefined, `${dto.comment ?? ''} (оператор ${u.sub})`.trim());
     return { balance };
+  }
+
+  @Get('drivers/:id/balance-check')
+  async balanceCheckOne(@Param('id') id: string) {
+    const [r] = await this.balanceCheck.check(id);
+    if (!r) throw new NotFoundException('Водитель не найден');
+    return { balance: r.balance, sumOfTransactions: r.sumOfTransactions, diff: r.diff, ok: r.ok };
   }
 
   @Get('drivers/:id/transactions')
@@ -344,6 +456,7 @@ class AdminController {
 
   @Patch('clients/:id') @Auth('ADMIN')
   async blockClient(@Param('id') id: string, @Body() dto: BlockDto) {
+    if (dto.blocked && !(dto.reason && dto.reason.trim().length >= 3)) throw new BadRequestException('Укажите причину блокировки');
     await this.db.update(users).set({ blocked: dto.blocked }).where(eq(users.id, id));
     return { ok: true };
   }
@@ -469,7 +582,7 @@ class AdminController {
   }
 }
 
-@Module({ imports: [OrdersModule], controllers: [AdminController] })
+@Module({ imports: [OrdersModule], controllers: [AdminController, PricingZonesController, SurchargesAdminController], providers: [BalanceCheckService] })
 export class AdminModule {}
 
 function range(from?: string, to?: string) {
@@ -481,7 +594,7 @@ function range(from?: string, to?: string) {
 /** Формирование xlsx: заголовок, автофильтр, закреплённая шапка, денежный формат, итоговая строка. */
 async function sendXlsx(res: Response, filename: string, sheetName: string, cols: [string, string, number][], rows: any[], money: string[]) {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'TaxiPark';
+  wb.creator = 'SuperTaxi';
   const ws = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = cols.map(([header, key, width]) => ({ header, key, width }));
   ws.getRow(1).font = { bold: true };

@@ -16,7 +16,7 @@ class MainApplication : Application() {
             factory.getMethod("setLocale", String::class.java).invoke(null, "ru_RU")
             factory.getMethod("setApiKey", String::class.java).invoke(null, key)
         } catch (e: Exception) {
-            Log.w("TaxiPark", "MapKit не инициализирован: ${e.message}")
+            Log.w("SuperTaxi", "MapKit не инициализирован: ${e.message}")
         }
     }
 }

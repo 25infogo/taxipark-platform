@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 
     <application
-        android:label="TaxiPark Маршрут"
+        android:label="SuperTaxi Маршрут"
         android:name="uz.taxipark.route.MainApplication"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">

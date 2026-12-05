@@ -15,7 +15,7 @@ export function MapView({ center = null, zoom = 13, onReady, height = 520 }:
     let map: PanelMap | null = null, alive = true;
     createMap(ref.current!, center, zoom)
       .then((m) => { if (!alive) return m?.destroy(); if (!m) return setState('nokey'); map = m; setState('ready'); onReady(m); })
-      .catch(() => alive && setState('error'));
+      .catch((e) => { console.error('Карта не загрузилась:', e); if (alive) setState('error'); });
     return () => { alive = false; map?.destroy(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -53,7 +53,7 @@ export default function LiveMap() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    for (const d of Object.values(drivers)) map.marker(`d:${d.driverId}`, [d.lat, d.lng], d.busy ? 'busy' : 'free', d.busy ? 'Занят' : 'Свободен');
+    for (const d of Object.values(drivers)) map.marker(`d:${d.driverId}`, [d.lat, d.lng], d.busy ? 'busy' : (d as any).breakSince ? 'pause' : 'free', d.busy ? 'На заказе' : (d as any).breakSince ? 'Перерыв' : 'Свободен');
     for (const id of [...shown.current]) if (!drivers[id]) map.remove(`d:${id}`);
     shown.current = new Set(Object.keys(drivers));
   }, [drivers]);

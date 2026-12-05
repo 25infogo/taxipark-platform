@@ -87,7 +87,7 @@ export default function SmsGateway() {
 
       {provider === 'gateway' && online === 0 && (
         <div className="alert-bar">Ни один телефон-шлюз не на связи — клиенты и водители не получат коды входа. Проверьте, что телефон включён,
-          на зарядке и приложение «TaxiPark SMS-шлюз» запущено{data.eskizConfigured ? ', или включите запасной Eskiz' : ''}.</div>
+          на зарядке и приложение «SuperTaxi SMS-шлюз» запущено{data.eskizConfigured ? ', или включите запасной Eskiz' : ''}.</div>
       )}
 
       <div className="two">
@@ -163,7 +163,7 @@ export default function SmsGateway() {
               </tr>
             ))}
             {!data.gateways.length && <tr><td colSpan={8} className="muted" style={{ padding: 20, textAlign: 'center' }}>
-              Телефонов пока нет. Нажмите «Добавить телефон» и отсканируйте QR-код в приложении «TaxiPark SMS-шлюз».</td></tr>}
+              Телефонов пока нет. Нажмите «Добавить телефон» и отсканируйте QR-код в приложении «SuperTaxi SMS-шлюз».</td></tr>}
           </tbody>
         </table>
       </Card>
@@ -212,7 +212,7 @@ function ConnectModal({ c, onClose }: { c: any; onClose: () => void }) {
         <div style={{ textAlign: 'center' }}>{qr && <img src={qr} alt="QR-код подключения" style={{ width: 300 }} />}</div>
         <div>
           <ol className="steps-list">
-            <li>Установите на Android-телефон с SIM-картой приложение «TaxiPark SMS-шлюз» (APK собирается из папки mobile/sms_gateway_app).</li>
+            <li>Установите на Android-телефон с SIM-картой приложение «SuperTaxi SMS-шлюз» (APK собирается из папки mobile/sms_gateway_app).</li>
             <li>Откройте приложение и нажмите «Сканировать QR». Разрешите отправку SMS и уведомления.</li>
             <li>Наведите камеру на этот код — телефон подключится и появится в списке «на связи».</li>
             <li>Поставьте телефон на зарядку, отключите для приложения экономию батареи.</li>

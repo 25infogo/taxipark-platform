@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
 
     <application
-        android:label="TaxiPark"
+        android:label="SuperTaxi"
         android:name="uz.taxipark.client.MainApplication"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">

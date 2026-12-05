@@ -34,7 +34,7 @@ export default function Drivers() {
             const total = d.acceptedOffers + d.declinedOffers;
             return (
               <tr key={d.id} className="clickable" onClick={() => setEdit(d)}>
-                <td>{d.online && <span className="dot-online" />}{d.name}<div className="muted">{d.phone}</div></td>
+                <td>{d.online && <span className="dot-online" />}{d.callsign && <b style={{ color: 'var(--accent)', marginRight: 6 }}>{d.callsign}</b>}{d.name}<div className="muted">{d.phone}</div></td>
                 <td>{d.car?.color} {d.car?.brand} {d.car?.model} {d.car?.year}<div className="muted">{d.car?.plate}</div></td>
                 <td>{(d.car?.classes ?? []).map((c: string) => CLASS_LABEL[c]).join(', ') || '—'}
                   {(d.services ?? ['TAXI']).some((x: string) => x !== 'TAXI') && <div className="muted">{(d.services ?? []).map((x: string) => SERVICE_RU[x]).join(' · ')} · мест {d.seats ?? 4}</div>}</td>
@@ -67,6 +67,7 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
   const { data: tx, reload: reloadTx } = useAsync(() => api<any[]>(`/admin/drivers/${driver.id}/transactions`), [driver.id]);
   const { data: docs, reload: reloadDocs } = useAsync(() => api<any[]>(`/admin/drivers/${driver.id}/documents`), [driver.id]);
   const [priority, setPriority] = useState<number>(driver.priority ?? 0);
+  const [callsign, setCallsign] = useState<string>(driver.callsign ?? '');
   const [mode, setMode] = useState<string>(driver.acceptMode ?? '');
   const [msg, setMsg] = useState('');
   const [services, setServices] = useState<string[]>(driver.services ?? ['TAXI']);
@@ -99,6 +100,10 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
     <Modal title={`${driver.name} · ${driver.car?.plate ?? ''}`} onClose={onClose}>
       {toast.node}
       <div className="kv">
+        <div>Позывной</div><div style={{ display: 'flex', gap: 8 }}>
+          <input value={callsign} onChange={(e) => setCallsign(e.target.value.toUpperCase())} placeholder="ST-101" style={{ width: 120 }} />
+          <button className="secondary" disabled={!callsign || callsign === driver.callsign} onClick={() => save({ callsign }, `Позывной ${callsign} сохранён`)}>Сохранить</button>
+        </div>
         <div>Телефон</div><div>{driver.phone}</div>
         <div>ВУ</div><div>{driver.licenseNumber}</div>
         <div>Регистрация</div><div>{fmt.dt(driver.createdAt)}</div>
@@ -107,7 +112,10 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
       <h4>Допуск</h4>
       <div className="actions">
         <button onClick={() => save({ status: 'APPROVED', classes: classes.length ? classes : ['ECONOMY'] }, 'Водитель допущен')}>Допустить</button>
-        <button className="danger" onClick={() => save({ status: 'BLOCKED' }, 'Водитель заблокирован')}>Заблокировать</button>
+        <button className="danger" onClick={() => {
+          const reason = prompt('Причина блокировки (обязательно)');
+          if (reason !== null) save({ status: 'BLOCKED', reason }, 'Водитель заблокирован');
+        }}>Заблокировать</button>
       </div>
       <h4>Приоритет и режим приёма заказов</h4>
       <div className="actions">
@@ -140,7 +148,7 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
       </div>
       {lineTooSmall && <p style={{ color: '#dc2626', margin: '4px 0' }}>Городские линии — только машины на {lineMin}+ пассажирских мест (у этой машины {seats}). Порог меняется в «Настройках».</p>}
       <p className="muted">Заказы разделены: такси видят только водители с услугой «Такси», заявки межгорода — только водители «Межгорода», линии — только {lineMin}-местные машины.
-        Межгород и линия работают в отдельном приложении «TaxiPark Маршрут». Места — без водителя; место 1 — переднее.</p>
+        Межгород и линия работают в отдельном приложении «SuperTaxi Маршрут». Места — без водителя; место 1 — переднее.</p>
       <h4>Лицензия на такси</h4>
       <div className="actions">
         <span className={`lic ${LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].cls}`}>{LIC_RU[driver.taxiLicenseStatus ?? 'NONE'].label}</span>

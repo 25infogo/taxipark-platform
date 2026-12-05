@@ -82,7 +82,9 @@ export function Clients() {
   const [search, setSearch] = useState('');
   const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search } }), [search]);
   const block = async (id: string, blocked: boolean) => {
-    try { await api(`/admin/clients/${id}`, { method: 'PATCH', body: { blocked } }); reload(); } catch (e) { toast.err(e); }
+    const reason = blocked ? prompt('Причина блокировки (обязательно)') : undefined;
+    if (blocked && reason === null) return;
+    try { await api(`/admin/clients/${id}`, { method: 'PATCH', body: { blocked, reason } }); reload(); } catch (e) { toast.err(e); }
   };
   const bonus = async (id: string) => {
     const v = prompt('Сколько бонусов начислить? (отрицательное число — списать)');
