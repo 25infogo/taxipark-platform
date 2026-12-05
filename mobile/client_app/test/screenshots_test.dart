@@ -74,7 +74,7 @@ void main() {
   testWidgets('3 — поездка: водитель добавил «Багаж», новая цена', (tester) async {
     final s = makeState();
     s.order = Order.fromJson({
-      'id': 'o1', 'number': 7823, 'status': 'IN_PROGRESS', 'fromAddress': 'Бухара, ул. Бахоуддина Накшбанда, 25',
+      'id': 'o1', 'clientId': 'c1', 'driverId': 'd1', 'number': 7823, 'status': 'IN_PROGRESS', 'fromAddress': 'Бухара, ул. Бахоуддина Накшбанда, 25',
       'fromLat': 39.7747, 'fromLng': 64.4286, 'toAddress': 'Арк Бухары', 'toLat': 39.7777, 'toLng': 64.4108,
       'estimatedPrice': 12000, 'priceNow': 17000, 'paymentMethod': 'CASH', 'tariff': {'name': 'Эконом'},
       'startedAt': DateTime.now().subtract(const Duration(minutes: 4)).toUtc().toIso8601String(),

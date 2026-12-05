@@ -96,7 +96,7 @@ class _OfferOverlayState extends State<OfferOverlay> {
                   decoration: BoxDecoration(color: const Color(0x26FFC400), borderRadius: BorderRadius.circular(10)),
                   child: Text(t('Следующий заказ — рядом с точкой высадки текущего'), style: const TextStyle(color: AppColors.accent)),
                 ),
-              Row(children: [
+              Wrap(runSpacing: 6, children: [
                 _Fact(icon: Icons.near_me, text: t('до клиента {p0}', {'p0': km(o.pickupDistanceM)})),
                 if (o.estDistanceM > 0) _Fact(icon: Icons.route, text: t('поездка {p0}', {'p0': km(o.estDistanceM)})),
                 _Fact(icon: Icons.star_rounded, text: o.clientRating.toStringAsFixed(1)),
@@ -136,7 +136,7 @@ class _Fact extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(right: 14),
-        child: Row(children: [
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 16, color: AppColors.muted),
           const SizedBox(width: 4),
           Text(text, style: const TextStyle(fontSize: 13)),

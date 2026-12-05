@@ -25,7 +25,9 @@ jobs:
           flutter pub get
           flutter precache --no-android --no-ios >/dev/null 2>&1 || true
           ls "$FLUTTER_ROOT/bin/cache/artifacts/material_fonts" | head -30 || true
-          flutter test --update-goldens test/screenshots_test.dart 2>&1 | tee test-log.txt
+          flutter test --update-goldens test/screenshots_test.dart 2>&1 | tee test-log.txt || true
+          # PNG в лог (base64) — так скриншоты можно получить из лога запуска без доступа к артефактам
+          for f in test/goldens/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -w 100 "$f"; echo "PNG-END"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

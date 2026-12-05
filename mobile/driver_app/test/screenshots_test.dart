@@ -88,7 +88,7 @@ void main() {
     final s = await makeState();
     s.online = true;
     s.order = Order.fromJson({
-      'id': 'o1', 'number': 7823, 'status': 'IN_PROGRESS', 'fromAddress': 'Бухара, ул. Навои, 12', 'fromLat': 39.7747, 'fromLng': 64.4286,
+      'id': 'o1', 'clientId': 'c1', 'driverId': 'd1', 'number': 7823, 'status': 'IN_PROGRESS', 'fromAddress': 'Бухара, ул. Навои, 12', 'fromLat': 39.7747, 'fromLng': 64.4286,
       'toAddress': 'Когон, вокзал', 'toLat': 39.7230, 'toLng': 64.5500, 'estimatedPrice': 18000, 'priceNow': 23000,
       'paymentMethod': 'CASH', 'tariff': {'name': 'Эконом', 'freeWaitMin': 3, 'waitPerMin': 500},
       'startedAt': DateTime.now().subtract(const Duration(minutes: 7)).toUtc().toIso8601String(),
