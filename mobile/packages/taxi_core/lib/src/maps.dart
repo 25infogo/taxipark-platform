@@ -238,8 +238,14 @@ class TaxiMap extends StatelessWidget {
   final bool nightMode;
   const TaxiMap({super.key, required this.items, required this.onCreated, this.onCameraChanged, this.nightMode = false});
 
+  /// Только для тестов-скриншотов: подменяет карту статичным фоном (в тестах нет сети и платформенных видов).
+  @visibleForTesting
+  static Widget Function(bool nightMode)? debugBackground;
+
   @override
-  Widget build(BuildContext context) => MapProviderConfig.isOsm
+  Widget build(BuildContext context) => debugBackground != null
+      ? debugBackground!(nightMode)
+      : MapProviderConfig.isOsm
       ? _OsmTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
       : MapProviderConfig.isGoogle
           ? _GoogleTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
