@@ -17,6 +17,8 @@ class ClientState extends ChangeNotifier {
   GeoPoint? destination;
   final List<GeoPoint> stops = [];
   Estimate? estimate;
+  /// Причина, по которой цена не посчитана (вне зоны обслуживания, нет тарифа) — показывается над кнопкой заказа.
+  String? estimateError;
   bool estimating = false;
   String? selectedTariffId;
   String paymentMethod = 'CASH';
@@ -193,7 +195,7 @@ class ClientState extends ChangeNotifier {
     refreshEstimate();
   }
 
-  /// Маршрут строится на устройстве через MapKit, сервер проверяет правдоподобность и считает цену.
+  /// Цену и расстояние считает сервер (SuperTaxi, Принцип III); маршрут на устройстве — только для линии на карте.
   Future<void> refreshEstimate() async {
     if (pickup == null) return;
     final seq = ++_estimateSeq;
@@ -212,15 +214,20 @@ class ClientState extends ChangeNotifier {
         'from': pickup!.toJson(),
         if (destination != null) 'to': destination!.toJson(),
         if (stops.isNotEmpty) 'stops': stops.map((s) => s.toJson()).toList(),
-        if (route != null) 'distanceM': route.distanceM,
-        if (route != null) 'durationS': route.durationS,
         if (promoCode != null) 'promoCode': promoCode,
       });
       if (seq != _estimateSeq) return; // пришёл ответ на устаревший запрос
       plannedRoute = route;
+      estimateError = null;
       estimate = Estimate.fromJson(Map<String, dynamic>.from(r));
       if (selectedTariffId == null || !estimate!.tariffs.any((t) => t.tariffId == selectedTariffId)) {
         selectedTariffId = estimate!.tariffs.firstOrNull?.tariffId;
+      }
+    } on ApiException catch (e) {
+      // 422: адрес вне зоны обслуживания или для точки нет тарифа — показать причину, заказ недоступен
+      if (seq == _estimateSeq) {
+        estimate = null;
+        estimateError = e.message;
       }
     } finally {
       if (seq == _estimateSeq) {

@@ -84,6 +84,13 @@ class OrderForm extends StatelessWidget {
           _Chip(icon: Icons.local_offer_outlined, label: s.promoCode ?? t('Промокод'), onTap: () => _promo(context),
               highlighted: s.promoCode != null),
         ]),
+        if (s.estimateError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(s.estimateError!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+          )
+        else if (quote?.breakdown?.isZone == true)
+          Padding(padding: const EdgeInsets.only(top: 10), child: _ZoneBreakdown(b: quote!.breakdown!)),
         const SizedBox(height: 12),
         AsyncButton(
           label: quote == null
@@ -360,4 +367,21 @@ class _Chip extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// «г. Бухара: 15 000 сум · за пределами зоны 2,6 км: +5 200 сум» (SuperTaxi, FR-029).
+class _ZoneBreakdown extends StatelessWidget {
+  final PriceBreakdown b;
+  const _ZoneBreakdown({required this.b});
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = <String>[
+      '${b.zoneName ?? t('Вне ценовых зон')}: ${sum(b.zoneFare)}',
+      if (b.outsideKm > 0)
+        t('за пределами зоны {km} км: +{sum}', {'km': b.outsideKm.toStringAsFixed(1), 'sum': sum(b.outsideAmount)}),
+      if (b.nightCoef > 1) t('ночной тариф ×{k}', {'k': b.nightCoef}),
+    ];
+    return Text(parts.join(' · '), style: const TextStyle(color: AppColors.muted, fontSize: 13));
+  }
 }

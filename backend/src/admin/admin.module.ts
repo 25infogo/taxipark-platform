@@ -20,6 +20,7 @@ import { DispatchService } from '../core/dispatch.service';
 import { OrdersModule } from '../orders/orders.module';
 import { OrdersService } from '../orders/orders.service';
 import { PushService } from '../notifications/notifications';
+import { PricingZonesController } from './pricing-zones.controller';
 import {
   cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
@@ -528,7 +529,7 @@ class AdminController {
   }
 }
 
-@Module({ imports: [OrdersModule], controllers: [AdminController], providers: [BalanceCheckService] })
+@Module({ imports: [OrdersModule], controllers: [AdminController, PricingZonesController], providers: [BalanceCheckService] })
 export class AdminModule {}
 
 function range(from?: string, to?: string) {

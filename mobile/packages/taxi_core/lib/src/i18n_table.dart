@@ -4,6 +4,9 @@
 
 const Map<String, String> kUz = {
   // SuperTaxi: подсказки манёвров водителю
+  'Вне ценовых зон': 'Narx hududlaridan tashqarida',
+  'за пределами зоны {km} км: +{sum}': 'hududdan tashqarida {km} km: +{sum}',
+  'ночной тариф ×{k}': 'tungi tarif ×{k}',
   'Налево': 'Chapga',
   'Направо': 'O‘ngga',
   'Плавно налево': 'Sekin chapga',
@@ -587,6 +590,9 @@ const Map<String, String> kUz = {
 
 const Map<String, String> kEn = {
   // SuperTaxi: подсказки манёвров водителю
+  'Вне ценовых зон': 'Outside price zones',
+  'за пределами зоны {km} км: +{sum}': 'outside the zone {km} km: +{sum}',
+  'ночной тариф ×{k}': 'night rate ×{k}',
   'Налево': 'Turn left',
   'Направо': 'Turn right',
   'Плавно налево': 'Bear left',

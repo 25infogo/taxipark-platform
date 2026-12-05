@@ -71,16 +71,16 @@ description: "Задачи на расхождения спецификации 
 
 **Independent Test**: quickstart §2 шаг 3 и §4 шаги 7–8.
 
-- [ ] T022 [PRICE] E2E-скрипт `backend/scripts/e2e-pricing-zones.ts`: цена внутри зоны не зависит от длины; 7 км вне зоны = зона + 7 × цена; многократное пересечение границы; «Вне ценовых зон»; `NO_TARIFF`; `OUT_OF_SERVICE_ZONE`; подменённое клиентом `distanceM` не влияет на цену; округление `priceRoundTo`; заказ сохраняет тариф на момент создания
-- [ ] T023 [PRICE] `PricingService.route` в `backend/src/billing/billing.module.ts`: расстояние и время — только OSRM на сервере (`maps.osmRoute`), поля клиента игнорируются; при недоступности OSRM — запасная оценка `roadEstimate`
-- [ ] T024 [PRICE] Длина маршрута вне полигона зоны (пересечение ломаной с полигоном, `backend/src/common/geo.ts#lengthOutsidePolygon`) с unit-проверкой в e2e
-- [ ] T025 [PRICE] Режим `ZONE` в `PricingService`: выбор зоны по приоритету, `zone_tariffs`, формула research R7, ночной коэффициент, надбавки зон v2 поверх цены зоны, surge — по настройке `zoneSurge` (по умолчанию выключен); `priceBreakdown` в `estimate` и в заказе; округление `priceRoundTo`
-- [ ] T026 [PRICE] Итоговая цена в режиме `ZONE`: длина вне зоны по фактическому треку `route_points`, ожидание, доплаты; правило неполного трека — в `PricingService.final`
-- [ ] T027 [PRICE] Зона обслуживания: проверка точки подачи в `orders.service.ts#create` и `estimate` (`OUT_OF_SERVICE_ZONE`)
-- [ ] T028 [PRICE] Эндпоинты `/admin/pricing-zones`, `/admin/zone-tariffs` (версионирование), `/admin/service-zones`, `/admin/pricing-zones/coverage` с аудитом в `backend/src/admin/pricing-zones.controller.ts`
-- [ ] T029 [PRICE] Панель: ценовые зоны и зона обслуживания на карте (рисование полигонов, приоритет) в `admin/src/pages/Zones.tsx` (существующие зоны надбавок — отдельная вкладка)
-- [ ] T030 [PRICE] Панель: тарифы зон, тариф «Вне ценовых зон», доплаты, переключатель `pricingMode`, шаг округления, предупреждение о непокрытых участках, предпросмотр цены — в разделе тарифов `admin/src/pages/Directory.tsx`
-- [ ] T031 [PRICE] Клиент: разбивка цены («цена зоны», «за пределами зоны N км») на экране оценки и итога в `mobile/client_app/lib/screens/order_panels.dart`, сообщения `OUT_OF_SERVICE_ZONE`/`NO_TARIFF`; строки RU/UZ в `i18n_table.dart`
+- [x] T022 [PRICE] E2E-скрипт `backend/scripts/e2e-pricing-zones.ts`: цена внутри зоны не зависит от длины; 7 км вне зоны = зона + 7 × цена; многократное пересечение границы; «Вне ценовых зон»; `NO_TARIFF`; `OUT_OF_SERVICE_ZONE`; подменённое клиентом `distanceM` не влияет на цену; округление `priceRoundTo`; заказ сохраняет тариф на момент создания
+- [x] T023 [PRICE] `PricingService.route` в `backend/src/billing/billing.module.ts`: расстояние и время — только OSRM на сервере (`maps.osmRoute`), поля клиента игнорируются; при недоступности OSRM — запасная оценка `roadEstimate`
+- [x] T024 [PRICE] Длина маршрута вне полигона зоны (пересечение ломаной с полигоном, `backend/src/common/geo.ts#lengthOutsidePolygon`) с unit-проверкой в e2e
+- [x] T025 [PRICE] Режим `ZONE` в `PricingService`: выбор зоны по приоритету, `zone_tariffs`, формула research R7, ночной коэффициент, надбавки зон v2 поверх цены зоны, surge — по настройке `zoneSurge` (по умолчанию выключен); `priceBreakdown` в `estimate` и в заказе; округление `priceRoundTo`
+- [x] T026 [PRICE] Итоговая цена в режиме `ZONE`: длина вне зоны по фактическому треку `route_points`, ожидание, доплаты; правило неполного трека — в `PricingService.final`
+- [x] T027 [PRICE] Зона обслуживания: проверка точки подачи в `orders.service.ts#create` и `estimate` (`OUT_OF_SERVICE_ZONE`)
+- [x] T028 [PRICE] Эндпоинты `/admin/pricing-zones`, `/admin/zone-tariffs` (версионирование), `/admin/service-zones`, `/admin/pricing-zones/coverage` с аудитом в `backend/src/admin/pricing-zones.controller.ts`
+- [x] T029 [PRICE] Панель: ценовые зоны и зона обслуживания на карте (рисование полигонов, приоритет, непокрытые участки) — новый раздел `admin/src/pages/PricingZones.tsx`; зоны надбавок остались в «Зоны (надбавки)»
+- [x] T030 [PRICE] Панель: тарифы зон по классам, тариф «Вне ценовых зон», переключатель `pricingMode`, шаг округления, `zoneSurge`, предупреждение о непокрытых участках, предпросмотр цены А→Б — в `admin/src/pages/PricingZones.tsx` (суммы доплат — фаза 5)
+- [x] T031 [PRICE] Клиент: разбивка цены («цена зоны», «за пределами зоны N км») на экране оценки и итога в `mobile/client_app/lib/screens/order_panels.dart`, сообщения `OUT_OF_SERVICE_ZONE`/`NO_TARIFF`; строки RU/UZ в `i18n_table.dart`
 
 ---
 

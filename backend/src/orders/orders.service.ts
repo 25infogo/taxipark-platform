@@ -5,7 +5,7 @@
 //       └────────────────────┴──────────── cancel ───────────────┴──┼────────────────────┘──▶ CANCELLED
 //                                         отмена водителем ─────────┘ (возврат в SEARCHING)
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNull, lte, sql, count } from 'drizzle-orm';
 import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
@@ -65,10 +65,22 @@ export class OrdersService {
     if (dto.paymentMethod === 'CARD' && !(await this.cardsSvc.defaultCard(clientId))) {
       throw new BadRequestException('Привяжите карту, чтобы оплачивать поездки автоматически');
     }
-    const route = this.pricing.route(dto);
+    await this.pricing.assertServiceZone(dto.from);
+    const s = await this.settings.get();
+    const route = await this.pricing.route(dto);
     const surge = scheduledAt ? 1 : await this.pricing.surgeAt(dto.from.lat, dto.from.lng);
     const zone = await this.pricing.zoneEffect(dto.from, dto.to);
-    const price = this.pricing.calc(tariff, route.distanceM, route.durationS, surge, zone);
+    // SuperTaxi 001: режим ценовых зон — фиксированная цена зоны (+ км вне зоны); иначе счётчик v2
+    let price: number;
+    let zoneFields: Partial<typeof orders.$inferInsert> = { pricingMode: 'METER', priceBreakdown: { mode: 'METER' } };
+    if (s.pricingMode === 'ZONE') {
+      const q = await this.pricing.zoneQuote(tariff, dto.from, route, !!dto.to, surge, zone.extra);
+      if (!q) throw new UnprocessableEntityException({ statusCode: 422, code: 'NO_TARIFF', message: 'Для этой точки подачи нет тарифа. Оператор уже знает' });
+      price = q.price;
+      zoneFields = { pricingMode: 'ZONE', pricingZoneId: q.pricingZoneId, zoneTariffId: q.zoneTariffId, estOutsideM: q.outsideM, priceBreakdown: q.breakdown };
+    } else {
+      price = this.pricing.calc(tariff, route.distanceM, route.durationS, surge, zone, s.priceRoundTo);
+    }
 
     let promoId: string | null = null, discount = 0;
     if (dto.promoCode) {
@@ -88,6 +100,7 @@ export class OrdersService {
       passengerName: dto.passengerName, passengerPhone: dto.passengerPhone,
       shareToken: randomBytes(9).toString('base64url'),
       zoneExtra: zone.extra, zoneMultiplier: zone.multiplier,
+      ...zoneFields,
     }).returning();
 
     this.rt.joinOrder(clientId, o.id);
@@ -242,7 +255,7 @@ export class OrdersService {
     const [driver] = await this.db.select().from(drivers).where(eq(drivers.id, driverId));
     const [client] = await this.db.select().from(users).where(eq(users.id, o.clientId));
     const s = await this.settings.get();
-    const { finalPrice, waitMin } = await this.pricing.final(o, tariff);
+    const { finalPrice, waitMin, finalOutsideM, breakdown } = await this.pricing.final(o, tariff);
 
     // промокод пересчитывается от итоговой суммы
     let discount = 0;
@@ -262,6 +275,7 @@ export class OrdersService {
       const [done] = await tx.update(orders).set({
         status: 'COMPLETED', completedAt: new Date(), actualDistanceM, waitPaidMin: waitMin,
         finalPrice, discount, bonusUsed, toPay, commission, paymentStatus,
+        ...(finalOutsideM !== undefined ? { finalOutsideM } : {}), ...(breakdown ? { priceBreakdown: breakdown } : {}),
       }).where(and(eq(orders.id, orderId), eq(orders.status, 'IN_PROGRESS'))).returning();
       if (!done) throw new ConflictException('Заказ уже завершён');
       const t = tx as unknown as DB;

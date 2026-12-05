@@ -130,3 +130,4 @@ tr.muted td { opacity: .6; }
 button.sm { padding: 2px 9px; min-width: 0; font-size: 14px; }
 .stop-row { display: flex; align-items: center; gap: 6px; } .stop-row .stop-tools { margin-left: auto; display: flex; gap: 2px; white-space: nowrap; }
 input.color-in { width: 72px; height: 38px; padding: 3px; border-radius: 10px; }
+.danger-text { color: var(--danger); margin: 8px 0 0; }

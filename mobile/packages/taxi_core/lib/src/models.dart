@@ -142,6 +142,8 @@ class TariffQuote {
   final int price, priceWithDiscount, discount;
   final int? etaMin;
   final bool byMeter;
+  /// SuperTaxi: разбивка цены (режим ценовых зон): цена зоны + км за пределами зоны.
+  final PriceBreakdown? breakdown;
   TariffQuote.fromJson(Map<String, dynamic> j)
       : tariffId = j['tariffId'],
         carClass = j['carClass'],
@@ -151,7 +153,24 @@ class TariffQuote {
         priceWithDiscount = _i(j['priceWithDiscount']),
         discount = _i(j['discount']),
         etaMin = j['etaMin'] == null ? null : _i(j['etaMin']),
-        byMeter = j['byMeter'] == true;
+        byMeter = j['byMeter'] == true,
+        breakdown = j['breakdown'] is Map ? PriceBreakdown.fromJson(Map<String, dynamic>.from(j['breakdown'])) : null;
+}
+
+/// Разбивка цены (SuperTaxi 001): mode ZONE — фиксированная цена зоны + доплата за км вне зоны.
+class PriceBreakdown {
+  final String mode;
+  final String? zoneName;
+  final int zoneFare, outsideAmount;
+  final double outsideKm, nightCoef;
+  PriceBreakdown.fromJson(Map<String, dynamic> j)
+      : mode = j['mode'] ?? 'METER',
+        zoneName = j['zoneName'],
+        zoneFare = _i(j['zoneFare'] ?? 0),
+        outsideAmount = _i(j['outsideAmount'] ?? 0),
+        outsideKm = _d(j['outsideKm'] ?? 0),
+        nightCoef = _d(j['nightCoef'] ?? 1);
+  bool get isZone => mode == 'ZONE';
 }
 
 class Estimate {

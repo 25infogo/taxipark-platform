@@ -91,6 +91,7 @@ export const DEFAULT_SETTINGS = {
   noDriversAutoCancelSec: 600,                // после сигнала без назначения — автоотмена с уведомлением клиента
   tilesUrl: '/tiles/{z}/{x}/{y}.mvt',         // векторные плитки со своего сервера (Protomaps)
   requireStaffTotp: false,                    // администратор обязан включить двухфакторный вход
+  zoneSurge: false,                           // повышающий коэффициент спроса в режиме ценовых зон (по умолчанию выключен)
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

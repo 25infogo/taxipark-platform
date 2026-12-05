@@ -187,7 +187,8 @@ export const tariffs = pgTable('tariffs', {
 export type StopPoint = { address: string; lat: number; lng: number };
 export type PriceBreakdown = {
   mode: 'METER' | 'ZONE'; zoneName?: string | null; zoneFare?: number; outsideKm?: number; outsideAmount?: number;
-  nightCoef?: number; waitAmount?: number; surcharges?: { code: string; amount: number }[];
+  nightCoef?: number; waitAmount?: number; surge?: number; zoneExtra?: number;
+  surcharges?: { code: string; amount: number }[];
 };
 export type DriverFilters = {
   maxPickupM?: number; minPrice?: number; payments?: string[]; classes?: string[];

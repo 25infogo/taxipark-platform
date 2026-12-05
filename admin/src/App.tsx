@@ -16,6 +16,7 @@ import SmsGateway from './pages/SmsGateway';
 import Maps from './pages/Maps';
 import { AuditLog, Security } from './pages/Security';
 import Places from './pages/Places';
+import PricingZones from './pages/PricingZones';
 import UpdatesButton from './UpdatesButton';
 
 const PAGES = [
@@ -31,7 +32,8 @@ const PAGES = [
   { id: 'broadcasts', label: 'Рассылки', el: <Broadcasts /> },
   { id: 'analytics', label: 'Аналитика и Excel', el: <Analytics /> },
   { id: 'tariffs', label: 'Тарифы', el: <Tariffs />, admin: true },
-  { id: 'zones', label: 'Зоны', el: <Zones />, admin: true },
+  { id: 'pricing-zones', label: 'Ценовые зоны', el: <PricingZones /> },
+  { id: 'zones', label: 'Зоны (надбавки)', el: <Zones />, admin: true },
   { id: 'promo', label: 'Промокоды', el: <Promo />, admin: true },
   { id: 'apps', label: 'Приложения', el: <Apps /> },
   { id: 'telegram', label: 'Telegram-бот', el: <TelegramBot /> },
