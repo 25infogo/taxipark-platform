@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:taxi_core/taxi_core.dart';
 
 Future<void> loadRealFonts() async {
+  debugDisableShadows = false; // в тестах тени по умолчанию рисуются чёрной рамкой
   final root = Platform.environment['FLUTTER_ROOT'] ?? '';
   final dir = Directory('$root/bin/cache/artifacts/material_fonts');
   if (!dir.existsSync()) return;
@@ -80,4 +81,13 @@ void mutePlugins() {
       return Future.value(null);
     });
   }
+}
+
+
+/// В тестах у кнопок с собственным textStyle нет fontFamily (на телефоне — системный шрифт, в тестах — квадраты Ahem).
+ThemeData withTestFont(ThemeData t) {
+  final st = t.elevatedButtonTheme.style;
+  final ts = st?.textStyle?.resolve(<WidgetState>{});
+  if (st == null || ts == null) return t;
+  return t.copyWith(elevatedButtonTheme: ElevatedButtonThemeData(style: st.copyWith(textStyle: WidgetStatePropertyAll(ts.copyWith(fontFamily: 'Roboto')))));
 }

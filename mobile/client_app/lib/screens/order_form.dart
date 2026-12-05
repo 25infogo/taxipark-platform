@@ -46,7 +46,7 @@ class OrderForm extends StatelessWidget {
         for (var i = 0; i < s.stops.length; i++)
           _AddressTile(dot: AppColors.muted, text: s.stops[i].address, onTap: () {},
               trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => s.removeStop(i))),
-        const Divider(height: 1, indent: 26),
+        const Divider(height: 1, indent: 26, color: Color(0xFFE2E4E8)),
         _AddressTile(
           caption: t('Пункт назначения'),
           dot: AppColors.danger,

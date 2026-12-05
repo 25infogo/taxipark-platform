@@ -36,7 +36,7 @@ Widget app(ClientState s) => MultiProvider(
         Provider<Realtime>.value(value: s.rt),
         ChangeNotifierProvider<ClientState>.value(value: s),
       ],
-      child: MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: const HomeScreen()),
+      child: MaterialApp(debugShowCheckedModeBanner: false, theme: withTestFont(buildTheme()), home: const HomeScreen()),
     );
 
 Future<void> shot(WidgetTester tester, ClientState s, String name, {void Function()? after}) async {

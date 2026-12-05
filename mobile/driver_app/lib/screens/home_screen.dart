@@ -360,7 +360,7 @@ class _Stat extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: accent ? AppColors.success : Colors.white)),
             ),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
+            Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, height: 1.15, color: AppColors.muted)),
           ]),
         ),
       );

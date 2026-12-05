@@ -35,7 +35,7 @@ Future<DriverState> makeState() async {
 
 Widget app(DriverState s) => MultiProvider(
       providers: [Provider<Api>.value(value: s.api), ChangeNotifierProvider<DriverState>.value(value: s)],
-      child: MaterialApp(debugShowCheckedModeBanner: false, theme: buildDriverTheme(), home: const DriverHomeScreen()),
+      child: MaterialApp(debugShowCheckedModeBanner: false, theme: withTestFont(buildDriverTheme()), home: const DriverHomeScreen()),
     );
 
 Future<void> shot(WidgetTester tester, DriverState s, String name) async {
