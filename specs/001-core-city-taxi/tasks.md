@@ -55,13 +55,13 @@ description: "Задачи на расхождения спецификации 
 
 ---
 
-## Phase 3: [MAP] Удаление Яндекс/Google — фаза B
+## Phase 3: [MAP] Яндекс/Google — переключаемая опция (FR-035) — фаза B
 
-**Gate**: только после проверки фазы A на реальных адресах Бухары и Караулбазарского района (T046).
+**Пересмотрено 2026-12-06**: провайдеры не удаляются (решение владельца продукта, Принцип I 2.0.0).
 
-- [ ] T019 [MAP] Удалить `yandex_mapkit` и `google_maps_flutter` из `mobile/*/pubspec.yaml`, провайдеры `_YandexCtl`/`_GoogleCtl` из `maps.dart`, ключи из `google_maps.xml`, `Info.plist`, `.github/workflows/mobile-release.yml`
-- [ ] T020 [MAP] Удалить `GoogleGeoService`, Google-эндпоинты и переключатель провайдера из `backend/src/maps/maps.module.ts` и `admin/src/pages/Maps.tsx`; Yandex JS из `admin/` и `VITE_YANDEX_JS_KEY` из `docker-compose.yml`
-- [ ] T021 [MAP] Обновить `README.md` (таблица компонентов, раздел карт) и конституцию: снять временное исключение, версия 1.2.0
+- [x] T019 [MAP] Переключатель «Карты» в панели: свои карты OpenStreetMap — первыми и «по умолчанию», предупреждение о платности при включении Яндекс/Google, возврат одним нажатием — `admin/src/pages/Maps.tsx`
+- [ ] T020 [MAP] Проверка на реальных телефонах: OSM → Яндекс → OSM без переустановки приложений (quickstart §6)
+- [x] T021 [MAP] Конституция 2.0.0: Принцип I — свои карты по умолчанию, платные — опция; README и VPS.md
 
 ---
 
@@ -74,7 +74,7 @@ description: "Задачи на расхождения спецификации 
 - [ ] T022 [PRICE] E2E-скрипт `backend/scripts/e2e-pricing-zones.ts`: цена внутри зоны не зависит от длины; 7 км вне зоны = зона + 7 × цена; многократное пересечение границы; «Вне ценовых зон»; `NO_TARIFF`; `OUT_OF_SERVICE_ZONE`; подменённое клиентом `distanceM` не влияет на цену; округление `priceRoundTo`; заказ сохраняет тариф на момент создания
 - [ ] T023 [PRICE] `PricingService.route` в `backend/src/billing/billing.module.ts`: расстояние и время — только OSRM на сервере (`maps.osmRoute`), поля клиента игнорируются; при недоступности OSRM — запасная оценка `roadEstimate`
 - [ ] T024 [PRICE] Длина маршрута вне полигона зоны (пересечение ломаной с полигоном, `backend/src/common/geo.ts#lengthOutsidePolygon`) с unit-проверкой в e2e
-- [ ] T025 [PRICE] Режим `ZONE` в `PricingService`: выбор зоны по приоритету, `zone_tariffs`, формула research R7, ночной коэффициент, без surge; `priceBreakdown` в `estimate` и в заказе; округление `priceRoundTo`
+- [ ] T025 [PRICE] Режим `ZONE` в `PricingService`: выбор зоны по приоритету, `zone_tariffs`, формула research R7, ночной коэффициент, надбавки зон v2 поверх цены зоны, surge — по настройке `zoneSurge` (по умолчанию выключен); `priceBreakdown` в `estimate` и в заказе; округление `priceRoundTo`
 - [ ] T026 [PRICE] Итоговая цена в режиме `ZONE`: длина вне зоны по фактическому треку `route_points`, ожидание, доплаты; правило неполного трека — в `PricingService.final`
 - [ ] T027 [PRICE] Зона обслуживания: проверка точки подачи в `orders.service.ts#create` и `estimate` (`OUT_OF_SERVICE_ZONE`)
 - [ ] T028 [PRICE] Эндпоинты `/admin/pricing-zones`, `/admin/zone-tariffs` (версионирование), `/admin/service-zones`, `/admin/pricing-zones/coverage` с аудитом в `backend/src/admin/pricing-zones.controller.ts`
@@ -119,7 +119,7 @@ description: "Задачи на расхождения спецификации 
 
 ## Phase 8: Polish
 
-- [ ] T046 Проверка 50 типовых адресов Бухары и Караулбазарского района в режиме OSM, заполнение `places` — результат в `infra/maps/address-check.csv` (gate для фазы B)
+- [ ] T046 Проверка 50 типовых адресов Бухары и Караулбазарского района в режиме OSM, заполнение `places` — результат в `infra/maps/address-check.csv`
 - [ ] T047 [P] Нагрузочная проверка своих OSRM/Nominatim/плиток (200 водителей, 50 заказов) — `backend/scripts/load-maps.ts`
 - [ ] T048 Пройти quickstart.md на реальных устройствах и выполнить converge повторно до вердикта `Converged`
 
@@ -128,7 +128,7 @@ description: "Задачи на расхождения спецификации 
 ## Dependencies & Execution Order
 
 - Phase 1 → все остальные
-- Phase 2 → Phase 3 (gate T046); Phase 2 T012 → Phase 4 T023 (серверный маршрут через свой OSRM)
+- Phase 2 → Phase 3; Phase 2 T012 → Phase 4 T023 (серверный маршрут через свой OSRM)
 - Phase 4 → Phase 5
 - Phase 6, Phase 7 — после Phase 1, независимо
 - Phase 8 — в конце
@@ -137,7 +137,7 @@ description: "Задачи на расхождения спецификации 
 
 | FR (статус) | Задачи |
 |---|---|
-| FR-001 ≈, FR-002 ≈, FR-003 ≈, FR-004 ≈ | T005–T021, T046 |
+| FR-001 ≈, FR-002 ≈, FR-003 ≈, FR-004 ≈, FR-035 | T005–T021, T046 |
 | FR-007 ❌ | T043 |
 | FR-010 ≈ | T022–T026 |
 | FR-012 ≈ | T045 |
@@ -152,7 +152,7 @@ description: "Задачи на расхождения спецификации 
 ## Implementation Strategy
 
 1. Phase 1 + Phase 6 (быстрые улучшения безопасности, не трогают карты и цену)
-2. Phase 2 (свои карты) → T046 → Phase 3
+2. Phase 2 (свои карты) → Phase 3 (переключатель) → T046
 3. Phase 4 → Phase 5 → Phase 7
 4. Phase 8, повторный converge
 
