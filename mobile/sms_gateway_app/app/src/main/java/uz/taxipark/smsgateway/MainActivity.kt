@@ -185,7 +185,8 @@ class MainActivity : AppCompatActivity() {
         val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
         val bat = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val plugged = (bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
-        append("Батарея: ${bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%${if (plugged) " · заряжается" else " · не на зарядке"}")
+        val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        append("Батарея: ${if (level in 0..100) "$level%" else "—"}${if (plugged) " · заряжается" else " · не на зарядке"}")
         val tm = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
         if (Build.VERSION.SDK_INT >= 28) runCatching { tm.signalStrength?.level }.getOrNull()?.let { lvl ->
             append("\nСигнал: ${"▮".repeat(lvl.coerceIn(0, 4))}${"▯".repeat(4 - lvl.coerceIn(0, 4))}")
@@ -221,7 +222,7 @@ class MainActivity : AppCompatActivity() {
                 if (hint != null) addView(TextView(context).apply { text = hint; textSize = 12f; setTextColor(getColor(R.color.muted)) })
             })
             if (!ok && fix != null && onFix != null) r.addView(MaterialButton(this).apply {
-                text = fix; isAllCaps = false; textSize = 13f; insetTop = 0; insetBottom = 0; cornerRadius = dp(12)
+                text = fix; isAllCaps = false; letterSpacing = 0f; textSize = 13f; insetTop = 0; insetBottom = 0; cornerRadius = dp(12)
                 backgroundTintList = ColorStateList.valueOf(getColor(R.color.line)); setTextColor(getColor(R.color.accent))
                 setOnClickListener { onFix() }
             })
