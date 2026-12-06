@@ -141,7 +141,7 @@ export class SmsGatewayService implements OnModuleInit {
         const gw = await this.pick(gws, m.gatewayId);
         if (!gw) break; // все упёрлись в лимит в минуту — продолжим на следующем такте
         await this.assign(m, gw);
-        this.rt.server?.to(`smsgw:${gw.id}`).emit('sms:send', { id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot });
+        this.rt.server?.to(`smsgw:${gw.id}`).emit('sms:send', { id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot, kind: m.kind });
       }
     } finally { this.pumping = false; await unlock(); }
   }
@@ -181,7 +181,7 @@ export class SmsGatewayService implements OnModuleInit {
         .orderBy(sql`case ${smsMessages.kind} when 'OTP' then 0 else 1 end`, asc(smsMessages.createdAt)).limit(Math.min(free, 10));
       for (const m of rows) await this.assign(m, gw);
     } finally { await unlock(); }
-    return { messages: rows.map((m) => ({ id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot })) };
+    return { messages: rows.map((m) => ({ id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot, kind: m.kind })) };
   }
 
   async report(gw: typeof smsGateways.$inferSelect, dto: ReportDto) {

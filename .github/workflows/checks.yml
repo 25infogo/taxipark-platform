@@ -1,5 +1,5 @@
 # Проверки при каждом push и pull request (SuperTaxi, Принцип VII — каждое изменение проверяется):
-# сборка сервера и панели, анализ Dart-кода трёх приложений. APK не публикуются — для этого «Mobile release».
+# сборка сервера и панели, анализ Dart-кода приложений, сборка SMS-шлюза. APK не публикуются — для этого «Mobile release».
 name: Checks
 on:
   push:
@@ -35,3 +35,19 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos --no-fatal-warnings
+
+  # SMS-шлюз (Kotlin): сборка и скриншот главного экрана (Robolectric, без эмулятора).
+  # PNG печатается в лог в base64 между PNG-BEGIN и PNG-END.
+  sms-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Сборка и скриншот
+        working-directory: mobile/sms_gateway_app
+        run: |
+          gradle assembleDebug testDebugUnitTest --stacktrace
+          for f in app/build/screens/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -w 100 "$f"; echo "PNG-END"; done
