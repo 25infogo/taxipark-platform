@@ -97,7 +97,10 @@ export const DEFAULT_SETTINGS = {
   radioDriversToAll: false,                   // водители могут говорить в общий эфир (иначе — только диспетчеру)
   radioMaxSec: 60,                            // максимальная длина сообщения, сек
   radioRetentionDays: 7,                      // сколько дней хранить записи
-  tilesUrl: '/tiles/{z}/{x}/{y}.mvt',         // векторные плитки со своего сервера (Protomaps)
+  tilesUrl: '/tiles/{z}/{x}/{y}.mvt',
+  // временная подложка, пока свои карты не установлены (Windows, новый сервер); пусто — без подложки.
+  // tile.openstreetmap.org — только для небольшой нагрузки и с подписью OSM; для работы парка ставьте свои карты.
+  fallbackTilesUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',         // векторные плитки со своего сервера (Protomaps)
   requireStaffTotp: false,                    // администратор обязан включить двухфакторный вход
   zoneSurge: false,                           // повышающий коэффициент спроса в режиме ценовых зон (по умолчанию выключен)
 };

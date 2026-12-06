@@ -35,6 +35,8 @@ class MapProviderConfig {
   static MapProviderKind current = MapProviderKind.osm;
   /// Стили своих векторных плиток: {light: {ru, uz}, dark: {ru, uz}} из /maps/config.
   static Map<String, dynamic>? styleUrls;
+  /// Временная растровая подложка, пока свои карты не установлены на сервере ('' — без подложки).
+  static String fallbackTilesUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
   /// Стиль карты по ночному режиму и языку интерфейса (английский — русские подписи).
   static String? styleUrl({required bool dark}) {
@@ -50,10 +52,15 @@ class MapProviderConfig {
     var name = prefs.getString('map_provider') ?? 'osm';
     final cachedStyles = prefs.getString('map_styles');
     if (cachedStyles != null) styleUrls = jsonDecode(cachedStyles) as Map<String, dynamic>;
+    fallbackTilesUrl = prefs.getString('map_fallback') ?? fallbackTilesUrl;
     try {
       final r = await api.get('/maps/config').timeout(const Duration(seconds: 4));
       name = r['provider'] ?? 'osm';
       await prefs.setString('map_provider', name);
+      if (r['fallbackTilesUrl'] is String) {
+        fallbackTilesUrl = r['fallbackTilesUrl'] as String;
+        await prefs.setString('map_fallback', fallbackTilesUrl);
+      }
       if (r['styleUrls'] is Map) {
         styleUrls = Map<String, dynamic>.from(r['styleUrls'] as Map);
         await prefs.setString('map_styles', jsonEncode(styleUrls));
@@ -320,6 +327,7 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
   final _c = o.MapController();
   vt.Style? _style;
   String? _styleUrl;
+  bool _fallback = false; // своих карт на сервере нет — временная растровая подложка
 
   @override
   void initState() {
@@ -337,17 +345,23 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
   /// маркеры и маршрут уже видны; публичные плитки OSM не используются (правила OSMF и Принцип I).
   Future<void> _loadStyle() async {
     final url = MapProviderConfig.styleUrl(dark: widget.nightMode);
-    if (url == null || url == _styleUrl) return;
+    if (url == null) {
+      // вызывается и из initState — поэтому состояние меняем после кадра
+      if (!_fallback) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _fallback = true); });
+      return;
+    }
+    if (url == _styleUrl) return;
     _styleUrl = url;
     try {
       final style = await vt.StyleReader(uri: url).read();
       if (!mounted || _styleUrl != url) return style.dispose();
       final old = _style;
-      setState(() => _style = style);
+      setState(() { _style = style; _fallback = false; });
       old?.dispose();
     } catch (e) {
       debugPrint('Стиль карты не загрузился: $e');
       _styleUrl = null; // повторная попытка при следующем изменении
+      if (mounted) setState(() => _fallback = true);
     }
   }
 
@@ -400,6 +414,13 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
         onMapEvent: _onEvent,
       ),
       children: [
+        if (_style == null && _fallback && MapProviderConfig.fallbackTilesUrl.isNotEmpty)
+          o.TileLayer(
+            urlTemplate: MapProviderConfig.fallbackTilesUrl,
+            userAgentPackageName: 'uz.taxipark.supertaxi',
+            maxZoom: 19,
+            tileBuilder: widget.nightMode ? o.darkModeTileBuilder : null,
+          ),
         if (_style != null)
           vt.VectorTileLayer(
             theme: _style!.theme,
@@ -417,7 +438,7 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
               ),
           ]),
         o.MarkerLayer(markers: marks),
-        const o.SimpleAttributionWidget(source: Text('Protomaps · © OpenStreetMap')),
+        o.SimpleAttributionWidget(source: Text(_style == null && _fallback ? '© OpenStreetMap' : 'Protomaps · © OpenStreetMap')),
       ],
     );
   }

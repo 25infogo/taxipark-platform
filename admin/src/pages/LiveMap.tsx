@@ -11,11 +11,12 @@ export function MapView({ center = null, zoom = 13, onReady, height = 520 }:
   { center?: LL | null; zoom?: number; onReady: (map: PanelMap) => void; height?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'nokey' | 'error'>('loading');
+  const [err, setErr] = useState('');
   useEffect(() => {
     let map: PanelMap | null = null, alive = true;
     createMap(ref.current!, center, zoom)
       .then((m) => { if (!alive) return m?.destroy(); if (!m) return setState('nokey'); map = m; setState('ready'); onReady(m); })
-      .catch((e) => { console.error('Карта не загрузилась:', e); if (alive) setState('error'); });
+      .catch((e) => { console.error('Карта не загрузилась:', e); if (alive) { setErr(String(e?.message ?? e)); setState('error'); } });
     return () => { alive = false; map?.destroy(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -23,7 +24,12 @@ export function MapView({ center = null, zoom = 13, onReady, height = 520 }:
     <div style={{ position: 'relative', height }}>
       <div ref={ref} style={{ height, borderRadius: 12, overflow: 'hidden' }} />
       {state !== 'ready' && <div className="map-placeholder" style={{ height, position: 'absolute', inset: 0 }}>
-        {state === 'loading' ? 'Загрузка карты…' : state === 'nokey' ? 'Укажите ключ карты в разделе «Карты»' : 'Карта не загрузилась — проверьте ключ в разделе «Карты»'}
+        {state === 'loading' ? 'Загрузка карты…' : state === 'nokey' ? 'Укажите ключ карты в разделе «Карты»' : (
+          <span>
+            Карта не загрузилась{err ? `: ${err}` : ''}.{' '}
+            <button className="secondary" onClick={() => location.reload()}>Обновить страницу</button>
+          </span>
+        )}
       </div>}
     </div>
   );

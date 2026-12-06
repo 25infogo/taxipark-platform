@@ -361,6 +361,7 @@ export class MapsController {
         dark: { ru: `${tilesBase}/styles/dark-ru.json`, uz: `${tilesBase}/styles/dark-uz.json` },
       },
       ownServers: ownOsmConfigured(),
+      fallbackTilesUrl: s.fallbackTilesUrl ?? '',
     };
   }
 

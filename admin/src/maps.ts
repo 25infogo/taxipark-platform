@@ -14,6 +14,7 @@ export interface MapsConfig {
   provider: 'yandex' | 'google' | 'osm'; yandexJsKey: string; googleJsKey: string; center: { lat: number; lng: number };
   /** SuperTaxi: свои векторные плитки Protomaps ({z}/{x}/{y}.mvt) */
   tilesUrl?: string;
+  fallbackTilesUrl?: string;
 }
 
 export interface PanelMap {
@@ -54,8 +55,9 @@ export function loadMaps(): Promise<MapsConfig | null> {
       // protomaps-leaflet ищет глобальный L, поэтому грузится после Leaflet
       const pm = await import('protomaps-leaflet');
       osmTiles.leaflet = pm.leafletLayer as any;
-      osmTiles.url = c.tilesUrl;
       osmTiles.dark = document.documentElement.dataset.theme === 'dark';
+      osmTiles.url = await ownTilesUrl(c);
+      osmTiles.fallback = c.fallbackTilesUrl || undefined;
       return c;
     }
     if (c.provider === 'google') {
@@ -225,18 +227,52 @@ function googleMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
 }
 
 // ---------------- OpenStreetMap (Leaflet): бесплатно, без ключа
-const osmTiles: { url?: string; dark?: boolean; leaflet?: (o: any) => any } = {};
+const osmTiles: { url?: string | null; dark?: boolean; leaflet?: (o: any) => any; fallback?: string } = {};
+
+/** Установлены ли свои плитки: пробуем одну плитку центра города (сначала тот же адрес, что у панели,
+ *  потом абсолютный из настроек). null — своих карт нет (Windows, сервер без install-maps.sh). */
+async function ownTilesUrl(c: MapsConfig): Promise<string | null> {
+  const abs = c.tilesUrl || '/tiles/{z}/{x}/{y}.mvt';
+  const rel = abs.replace(/^https?:\/\/[^/]+/, '');
+  const z = 12, n = 2 ** z;
+  const x = Math.floor(((c.center.lng + 180) / 360) * n);
+  const lat = (c.center.lat * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2) * n);
+  for (const url of [...new Set([rel, abs])]) {
+    try {
+      const r = await fetch(url.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)), { signal: AbortSignal.timeout(4000) });
+      // nginx без своих карт отдаёт index.html панели — это не плитка
+      if (r.ok && !(r.headers.get('content-type') ?? '').includes('html') && (await r.arrayBuffer()).byteLength > 0) return url;
+    } catch { /* нет сервера плиток или CORS — пробуем следующий адрес */ }
+  }
+  return null;
+}
 function osmMap(el: HTMLElement, center: LL, zoom: number): PanelMap {
   const L = (window as any).L;
   const map = L.map(el, { zoomControl: true, doubleClickZoom: true }).setView(center, zoom);
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank">Leaflet</a>');
   // SuperTaxi (Принцип I): подложка — свои векторные плитки Protomaps через protomaps-leaflet,
   // а не tile.openstreetmap.org (правила OSMF запрещают нагрузку коммерческого приложения)
-  const tilesUrl = osmTiles.url ?? '/tiles/{z}/{x}/{y}.mvt';
-  osmTiles.leaflet!({
-    url: tilesUrl, flavor: osmTiles.dark ? 'dark' : 'light', lang: 'ru', maxDataZoom: 15,
-    attribution: '<a href="https://github.com/protomaps/basemaps" target="_blank">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
-  }).addTo(map);
+  if (osmTiles.url) {
+    osmTiles.leaflet!({
+      url: osmTiles.url, flavor: osmTiles.dark ? 'dark' : 'light', lang: 'ru', maxDataZoom: 15,
+      attribution: '<a href="https://github.com/protomaps/basemaps" target="_blank">Protomaps</a> &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+    }).addTo(map);
+  } else if (osmTiles.fallback) {
+    // своих карт нет — временная растровая подложка (в тёмной теме приглушена фильтром)
+    const layer = L.tileLayer(osmTiles.fallback, {
+      maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+      className: osmTiles.dark ? 'tiles-dark' : '',
+    }).addTo(map);
+    void layer;
+    const note = L.control({ position: 'bottomleft' });
+    note.onAdd = () => {
+      const d = L.DomUtil.create('div', 'map-note');
+      d.innerHTML = 'Временная подложка OpenStreetMap — свои карты не установлены (раздел «Карты»)';
+      return d;
+    };
+    note.addTo(map);
+  }
   const objs = new Map<string, any>();
   const put = (id: string, o: any) => { objs.get(id)?.remove(); objs.set(id, o.addTo(map)); };
   const icon = (kind: MarkerKind) => {
