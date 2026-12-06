@@ -61,6 +61,12 @@ if not exist "backend\.env" (
   echo  [+] Создан файл настроек backend\.env
 )
 
+rem Телефонам (SMS-шлюз, приложения) нужен адрес компьютера в сети, а не localhost:
+rem если в backend\.env PUBLIC_URL=http://localhost:3000 - подставляем IPv4 адрес этого компьютера.
+set "LANIP="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$f='backend\.env'; $t=[IO.File]::ReadAllText((Resolve-Path $f)); if ($t -match '(?m)^PUBLIC_URL=http://(localhost|127\.0\.0\.1):3000\s*$') { $ip=(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|VirtualBox|VMware' } | Select-Object -First 1).IPv4Address.IPAddress; if ($ip) { $t=$t -replace '(?m)^PUBLIC_URL=.*$', ('PUBLIC_URL=http://'+$ip+':3000'); [IO.File]::WriteAllText((Resolve-Path $f), $t); Write-Output $ip } }"`) do set "LANIP=%%i"
+if defined LANIP echo  [+] Адрес сервера для телефонов: http://%LANIP%:3000 (PUBLIC_URL в backend\.env)
+
 echo  [1/4] Сборка и запуск контейнеров. Первый раз это 5-10 минут...
 docker compose up -d --build
 if errorlevel 1 goto failed
@@ -99,6 +105,8 @@ echo    Телефон:  +998900000000
 echo    Пароль:   admin12345
 echo.
 echo    Скачивание приложений: http://localhost:3000/download
+echo    Для телефонов (SMS-шлюз, приложения): адрес из PUBLIC_URL в backend\.env
+echo    Если телефоны не подключаются: откройте порт 3000 в брандмауэре Windows.
 echo    Остановить систему:     stop-windows.bat
 echo  ==========================================
 echo.

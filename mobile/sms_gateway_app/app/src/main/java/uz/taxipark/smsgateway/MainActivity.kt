@@ -52,8 +52,8 @@ class MainActivity : AppCompatActivity() {
 
     private val scan = registerForActivityResult(ScanContract()) { r ->
         val raw = r.contents ?: return@registerForActivityResult
-        if (prefs.applyQr(raw)) requestPermissionsThen { startGateway() }
-        else alert("Это не QR-код SMS-шлюза. Откройте в панели «SMS-шлюз» → «Добавить телефон» и отсканируйте код оттуда.")
+        val err = prefs.applyQr(raw)
+        if (err == null) requestPermissionsThen { startGateway() } else alert(err)
     }
     private val perms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.SEND_SMS] == true || granted(Manifest.permission.SEND_SMS)) pendingAfterPerms?.invoke()
@@ -160,8 +160,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<TextView>(R.id.lastError).apply {
-            text = if (prefs.lastError.isNotBlank()) "Последняя ошибка: ${prefs.lastError}" else ""
-            visibility = if (prefs.lastError.isNotBlank()) View.VISIBLE else View.GONE
+            val msg = when {
+                configured && prefs.urlIsLocal -> Prefs.LOCAL_HINT + "\n\nИли нажмите «Подключить вручную» и измените только адрес."
+                prefs.lastError.isNotBlank() -> "Последняя ошибка: ${prefs.lastError}" +
+                    (if (NET_ERR.containsMatchIn(prefs.lastError))
+                        "\nПроверьте: компьютер с сервером включён, телефон в той же сети, порт 3000 открыт в брандмауэре Windows." else "")
+                else -> ""
+            }
+            text = msg
+            visibility = if (msg.isNotBlank()) View.VISIBLE else View.GONE
         }
         findViewById<TextView>(R.id.statSent).text = journal.today("sent").toString()
         findViewById<TextView>(R.id.statDelivered).text = journal.today("delivered").toString()
@@ -324,15 +331,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun manualDialog() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0) }
-        val url = EditText(this).apply { hint = "https://taxi.ваш-домен.uz"; setText(prefs.url); inputType = InputType.TYPE_TEXT_VARIATION_URI }
-        val token = EditText(this).apply { hint = "gw_…" }
+        val url = EditText(this).apply {
+            hint = "http://192.168.1.5:3000"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(if (prefs.urlIsLocal || prefs.url.isBlank()) "http://" else prefs.url)
+        }
+        val hasToken = prefs.token.startsWith("gw_")
+        val token = EditText(this).apply { hint = if (hasToken) "gw_… (пусто — оставить текущий)" else "gw_…" }
         box.addView(url); box.addView(token)
-        AlertDialog.Builder(this).setTitle("Подключение вручную").setView(box)
+        AlertDialog.Builder(this).setTitle("Подключение вручную")
+            .setMessage("Адрес компьютера с сервером в вашей Wi-Fi сети (например http://192.168.1.5:3000) или https://ваш-домен. Токен — в панели, окно QR-кода.")
+            .setView(box)
             .setPositiveButton("Подключить") { _, _ ->
-                prefs.url = url.text.toString().trim(); prefs.token = token.text.toString().trim(); prefs.lastError = ""
+                val u = url.text.toString().trim().trimEnd('/')
+                if (!URL_OK.containsMatchIn(u)) { alert("Адрес должен начинаться с http:// или https://"); return@setPositiveButton }
+                if (Prefs.isLocal(u)) { alert(Prefs.LOCAL_HINT); return@setPositiveButton }
+                val t = token.text.toString().trim()
+                if (prefs.running) GatewayService.stop(this)
+                prefs.url = u
+                if (t.isNotEmpty()) prefs.token = t
+                prefs.lastError = ""
                 if (prefs.configured) requestPermissionsThen { startGateway() }
-                else alert("Адрес сервера и токен (начинается с gw_) — в панели, раздел «SMS-шлюз».")
+                else alert("Нужен токен подключения (начинается с gw_) — в панели, раздел «SMS-шлюз», окно QR-кода.")
             }.setNegativeButton("Отмена", null).show()
+    }
+
+    private companion object {
+        val NET_ERR = Regex("Failed to connect|timeout|Unable to resolve|ECONNREFUSED", RegexOption.IGNORE_CASE)
+        val URL_OK = Regex("^https?://[^\\s/]+")
     }
 
     private fun alert(msg: String) { AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show() }
