@@ -31,7 +31,7 @@ export class GithubApps {
   get configured() { return !!this.token; }
 
   private async gh(path: string, raw = false): Promise<Response> {
-    const r = await fetch(`${this.base}/repos/${this.repo}/contents/${path}?ref=${encodeURIComponent(this.branch)}`, {
+    const r = await fetch(`${this.base}/repos/${this.repo}/contents${path ? `/${path}` : ''}?ref=${encodeURIComponent(this.branch)}`, {
       headers: {
         Authorization: `Bearer ${this.token}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'supertaxi-server',
         Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json',
