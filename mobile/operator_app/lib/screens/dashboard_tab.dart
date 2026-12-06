@@ -44,7 +44,7 @@ class DashboardTab extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
-          childAspectRatio: 1.75,
+          childAspectRatio: 1.42,
           children: [
             _Kpi(icon: Icons.local_taxi, color: AppColors.success, label: t('Активных заказов'),
                 value: '${((active['searching'] ?? 0) as num) + ((active['inWork'] ?? 0) as num)}', grow: d['growth']?['orders'] as num?),
@@ -95,7 +95,7 @@ class _Kpi extends StatelessWidget {
   const _Kpi({required this.icon, required this.color, required this.label, required this.value, this.grow});
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         decoration: BoxDecoration(color: AppColors.nightCard, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.nightLine)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Row(children: [

@@ -114,8 +114,8 @@ class _WaitingBar extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(t('Нет машины · №{p0} · ждёт {p1} мин', {'p0': w['number'], 'p1': max(1, waited ~/ 60)}),
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                Text(t('Нет машины · №{p0} · {p1} мин', {'p0': w['number'], 'p1': max(1, waited ~/ 60)}),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
                 Text('${w['fromAddress'] ?? ''}${left != null ? ' · ${t('автоотмена через {p0}', {'p0': left})}' : ''}',
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
               ]),
