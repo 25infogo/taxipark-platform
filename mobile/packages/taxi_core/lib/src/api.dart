@@ -190,6 +190,8 @@ class Realtime {
     'order:update', 'offer:new', 'offer:cancelled', 'driver:location', 'chat:message', 'driver:status',
     'air:changed', 'dispatch:mode', 'support:message', 'broadcast', 'balance:update', 'withdrawal:update',
     'documents:update', 'bonus:update', 'app:update', 'radio:message',
+    // приложение оператора: сигнал «нет машины» и его снятие
+    'order:alert', 'order:alert:closed',
     // межгород и линии
     'route:booking', 'request:new', 'request:taken', 'booking:update',
   ];

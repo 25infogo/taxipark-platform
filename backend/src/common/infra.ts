@@ -91,6 +91,7 @@ export const DEFAULT_SETTINGS = {
   noDriversAutoCancelSec: 600,                // после сигнала без назначения — автоотмена с уведомлением клиента (0 — выкл.: старое поведение NO_DRIVERS)
   supportPhone: '',                          // телефон диспетчерской для SMS клиентам ({phone}); пусто — фраза со звонком убирается
   smsNoDriversText: 'SuperTaxi: свободных машин рядом нет, заказ №{number} отменён. Попробуйте позже или позвоните {phone}',
+  autoSyncApps: true,                         // раз в час забирать новые APK из ветки apk-builds на GitHub (нужен GITHUB_TOKEN)
   // --- «Рация» (003-driver-radio)
   radioEnabled: true,                         // голосовая связь оператора и водителей
   radioDriversToAll: false,                   // водители могут говорить в общий эфир (иначе — только диспетчеру)

@@ -22,12 +22,22 @@ import { DB, InjectDb, SettingsService } from '../common/infra';
 import { RealtimeService } from '../core/realtime';
 import { appReleases, users } from '../db/schema';
 import { TelegramService } from '../finance/telegram.service';
+import { GithubApps } from './github-apps';
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), 'uploads');
 const publicUrl = () => (process.env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 
+/** Приложения по категориям: пассажирам, водителям, сотрудникам парка. */
+export const APP_IDS = ['client', 'driver', 'route', 'operator', 'gateway'] as const;
+export type AppId = (typeof APP_IDS)[number];
+export const APP_TITLES: Record<AppId, string> = {
+  client: 'SuperTaxi', driver: 'SuperTaxi Водитель', route: 'SuperTaxi Маршрут', operator: 'SuperTaxi Оператор', gateway: 'SuperTaxi SMS-шлюз',
+};
+/** В какую Telegram-группу отправлять: служебные приложения (оператор, шлюз) — никуда. */
+const TG_GROUP: Record<AppId, 'drivers' | 'clients' | null> = { client: 'clients', driver: 'drivers', route: 'drivers', operator: null, gateway: null };
+
 class ReleaseDto {
-  @IsIn(['driver', 'client', 'route']) app: 'driver' | 'client' | 'route';
+  @IsIn(APP_IDS) app: AppId;
   @IsIn(['android', 'ios']) platform: 'android' | 'ios';
   @Matches(/^\d+\.\d+\.\d+$/, { message: 'Версия в формате 1.2.0' }) version: string;
   @Type(() => Number) @IsInt() @Min(1) build: number;
@@ -41,7 +51,9 @@ class ReleasePatchDto { @Type(() => Number) @IsInt() @Min(0) minBuild: number; }
 @Injectable()
 export class AppsService {
   private log = new Logger('Apps');
-  constructor(@InjectDb() private db: DB, private rt: RealtimeService, private settings: SettingsService, private tg: TelegramService) {}
+  constructor(@InjectDb() private db: DB, private rt: RealtimeService, private settings: SettingsService, private tg: TelegramService, github: GithubApps) {
+    github.apps = this;
+  }
 
   async latest(app: string, platform: string) {
     const [r] = await this.db.select().from(appReleases)
@@ -86,7 +98,7 @@ export class AppsService {
     }).returning();
     this.announce(r);
     const s = await this.settings.get();
-    const send = dto.sendToTelegram ?? (dto.app !== 'client' && s.autoSendReleases);
+    const send = TG_GROUP[dto.app] !== null && (dto.sendToTelegram ?? (dto.app !== 'client' && s.autoSendReleases));
     if (send && (await this.tg.enabled())) await this.sendToTelegram(r.id).catch((e) => this.log.warn(`Telegram: ${e.message}`));
     else if (send) this.log.warn(`[DEV TG group ${r.app !== 'client' ? s.telegramDriversGroupId : s.telegramClientsGroupId}] релиз ${r.app} ${r.version} — бот не подключён, APK не отправлен`);
     return r;
@@ -114,9 +126,11 @@ export class AppsService {
     if (!r) throw new NotFoundException();
     const s = await this.settings.get();
     // «Маршрут» — тоже водительское приложение: в группу водителей
-    const chatId = r.app !== 'client' ? s.telegramDriversGroupId : s.telegramClientsGroupId;
+    const group = TG_GROUP[r.app as AppId];
+    if (!group) throw new BadRequestException('Служебные приложения (оператор, SMS-шлюз) в группы водителей и клиентов не отправляются');
+    const chatId = group === 'drivers' ? s.telegramDriversGroupId : s.telegramClientsGroupId;
     if (!chatId) throw new BadRequestException('Укажите id Telegram-группы в настройках');
-    const title = r.app === 'driver' ? 'SuperTaxi Водитель' : r.app === 'route' ? 'SuperTaxi Маршрут' : 'SuperTaxi';
+    const title = APP_TITLES[r.app as AppId] ?? 'SuperTaxi';
     const caption = `${title} ${r.version} (сборка ${r.build})${r.minBuild >= r.build ? '\nОбязательное обновление' : ''}`
       + `${r.changelog ? `\n\n${r.changelog}` : ''}\n\nСкачать: ${this.downloadUrl(r)}`;
     if (!(await this.tg.enabled())) {
@@ -150,7 +164,7 @@ export class AppsService {
 
 @Controller()
 class AppsController {
-  constructor(private apps: AppsService, @InjectDb() private db: DB) {}
+  constructor(private apps: AppsService, @InjectDb() private db: DB, private github: GithubApps) {}
 
   @Get('app/version')
   check(@Query('app') app: string, @Query('platform') platform: string, @Query('build') build: string) {
@@ -180,6 +194,13 @@ class AppsController {
     return this.apps.publish(dto, file, 'ci');
   }
 
+  /** Готовые APK из ветки apk-builds на GitHub (для сервера в офисе, до которого GitHub не дотягивается). */
+  @Get('admin/apps/github') @Auth('ADMIN', 'DISPATCHER')
+  githubStatus() { return this.github.status(); }
+
+  @Post('admin/apps/github/sync') @Auth('ADMIN')
+  githubSync() { return this.github.sync(); }
+
   @Patch('admin/apps/releases/:id') @Auth('ADMIN')
   patch(@Param('id') id: string, @Body() dto: ReleasePatchDto) { return this.apps.setMinBuild(id, dto.minBuild); }
 
@@ -198,7 +219,7 @@ class PublicController {
     const r = await this.apps.latest(app, 'android');
     if (!r?.filePath || !existsSync(join(UPLOAD_DIR, r.filePath))) throw new NotFoundException('Файл не найден');
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-    res.setHeader('Content-Disposition', `attachment; filename="taxipark-${app}-${r.version}.apk"`);
+    res.setHeader('Content-Disposition', `attachment; filename="supertaxi-${app}-${r.version}.apk"`);
     createReadStream(join(UPLOAD_DIR, r.filePath)).pipe(res);
   }
 
@@ -235,7 +256,7 @@ if(!window.ymaps)load();setInterval(load,10000);
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
-@Module({ controllers: [AppsController, PublicController], providers: [AppsService], exports: [AppsService] })
+@Module({ controllers: [AppsController, PublicController], providers: [AppsService, GithubApps], exports: [AppsService] })
 export class AppsModule {}
 
 
@@ -246,11 +267,23 @@ const ICONS: Record<string, string> = {
   client: '<path d="M5 17h14l-1.5-6.5A2 2 0 0 0 15.6 9H8.4a2 2 0 0 0-1.9 1.5L5 17Z"/><circle cx="8" cy="17.5" r="1.8"/><circle cx="16" cy="17.5" r="1.8"/><path d="M9.5 6h5"/>',
   driver: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/><path d="M12 4v5.8M5.2 15.5l5-2.5M18.8 15.5l-5-2.5"/>',
   route: '<path d="M6 19V8a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v11"/><path d="M6 13h12"/><circle cx="9" cy="16" r="1"/><circle cx="15" cy="16" r="1"/><path d="M4 21h16"/>',
+  operator: '<path d="M4 13a8 8 0 0 1 16 0"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19a3 3 0 0 1-3 3h-3"/>',
+  gateway: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 6.5h4M10 10h4M10 13.5h2.5"/><circle cx="12" cy="18.3" r=".8"/>',
 };
-const APP_INFO: { app: 'client' | 'driver' | 'route'; title: string; text: string }[] = [
-  { app: 'client', title: 'SuperTaxi — для пассажиров', text: 'Такси по городу, межгород по местам или целиком, городские линии с остановками. Оплата наличными или картой.' },
-  { app: 'driver', title: 'SuperTaxi Водитель', text: 'Для водителей такси: заказы рядом, эфир, навигатор, баланс и вывод денег через Telegram.' },
-  { app: 'route', title: 'SuperTaxi Маршрут', text: 'Для водителей межгорода и городских линий (машины на 7+ мест): рейсы, заявки пассажиров, посадка по местам.' },
+type AppCard = { app: AppId; title: string; text: string };
+/** Категории страницы /download. Служебные приложения ставятся сотрудникам — вход только с паролем оператора или QR из панели. */
+const CATEGORIES: { title: string; note?: string; apps: AppCard[] }[] = [
+  { title: 'Пассажирам', apps: [
+    { app: 'client', title: 'SuperTaxi — для пассажиров', text: 'Такси по городу, межгород по местам или целиком, городские линии с остановками. Оплата наличными или картой.' },
+  ] },
+  { title: 'Водителям', apps: [
+    { app: 'driver', title: 'SuperTaxi Водитель', text: 'Для водителей такси: заказы рядом, эфир, навигатор, рация с диспетчером, баланс и вывод денег.' },
+    { app: 'route', title: 'SuperTaxi Маршрут', text: 'Для водителей межгорода и городских линий (машины на 7+ мест): рейсы, заявки пассажиров, посадка по местам.' },
+  ] },
+  { title: 'Сотрудникам парка', note: 'Вход — логин и пароль оператора из панели (или QR-код для SMS-шлюза).', apps: [
+    { app: 'operator', title: 'SuperTaxi Оператор', text: 'Панель оператора в телефоне: заказы и назначение водителей, карта машин, сигнал «нет машины», рация.' },
+    { app: 'gateway', title: 'SuperTaxi SMS-шлюз', text: 'Телефон с SIM-картой отправляет коды входа и уведомления клиентам. Ставится на 1–3 телефона в офисе.' },
+  ] },
 ];
 
 async function downloadPage(apps: AppsService) {
@@ -258,18 +291,22 @@ async function downloadPage(apps: AppsService) {
   const qr = await QRCode.toString(page, { type: 'svg', margin: 1, color: { dark: '#21201f', light: '#ffffff' } });
   const mb = (b?: number | null) => (b ? `${(b / 1048576).toFixed(0)} МБ` : '');
   const day = (d?: Date | null) => (d ? new Date(d).toLocaleDateString('ru-RU', { timeZone: 'Asia/Tashkent' }) : '');
-  const cards: string[] = [];
-  for (const x of APP_INFO) {
+  const card = async (x: AppCard) => {
     const a = await apps.latest(x.app, 'android');
     const i = await apps.latest(x.app, 'ios');
     const meta = a ? [`версия ${escapeHtml(a.version)}`, mb(a.size), a.createdAt ? `от ${day(a.createdAt)}` : ''].filter(Boolean).join(' · ') : '';
-    cards.push(`<article class="card">
+    return `<article class="card">
       <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[x.app]}</svg></div>
       <h2>${x.title}</h2><p>${x.text}</p>
       ${a ? `<a class="btn" href="${apps.downloadUrl(a)}">Скачать для Android</a><p class="meta">${meta}</p>` : '<span class="btn off">Android — скоро</span>'}
-      ${i?.storeUrl ? `<a class="btn dark" href="${i.storeUrl}">iPhone · App Store</a>` : '<p class="meta">iPhone — скоро</p>'}
+      ${x.app === 'gateway' ? '' : i?.storeUrl ? `<a class="btn dark" href="${i.storeUrl}">iPhone · App Store</a>` : '<p class="meta">iPhone — скоро</p>'}
       ${a?.changelog ? `<details><summary>Что нового</summary><p>${escapeHtml(a.changelog)}</p></details>` : ''}
-    </article>`);
+    </article>`;
+  };
+  const sections: string[] = [];
+  for (const c of CATEGORIES) {
+    const cards = await Promise.all(c.apps.map(card));
+    sections.push(`<section class="cat"><h2 class="cat-h">${c.title}</h2>${c.note ? `<p class="meta" style="text-align:left;margin:-6px 0 12px">${c.note}</p>` : ''}<div class="grid">${cards.join('')}</div></section>`);
   }
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SuperTaxi — скачать приложение</title><meta name="description" content="Приложения SuperTaxi для пассажиров и водителей: такси, межгород и городские линии">
@@ -281,7 +318,8 @@ header{background:#ffd400}.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
 h1{font-size:40px;line-height:1.1;margin:16px 0 10px;max-width:560px}.lead{font-size:17px;max-width:520px;margin:0}
 .qr{background:#fff;border-radius:20px;padding:14px;text-align:center;width:210px;flex-shrink:0;box-shadow:0 6px 24px rgba(0,0,0,.08)}
 .qr svg{width:180px;height:180px;display:block}.qr p{margin:8px 0 0;font-size:13px;color:#555}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:-22px 0 28px}
+.cat{margin:26px 0 6px}.cat:first-child{margin-top:-22px}.cat-h{font-size:22px;margin:0 0 12px}.cat:first-child .cat-h{display:none}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:0 0 12px}
 .card{background:#fff;border-radius:22px;padding:22px;display:flex;flex-direction:column;box-shadow:0 2px 10px rgba(0,0,0,.04)}
 .ic{width:52px;height:52px;border-radius:15px;background:#ffd400;display:flex;align-items:center;justify-content:center}.ic svg{width:30px;height:30px}
 h2{font-size:20px;margin:14px 0 6px}.card>p{color:#555;margin:0 0 16px;flex:1;line-height:1.45}
@@ -290,13 +328,13 @@ h2{font-size:20px;margin:14px 0 6px}.card>p{color:#555;margin:0 0 16px;flex:1;li
 details{margin-top:12px;font-size:14px;color:#555}summary{cursor:pointer;font-weight:600}
 .steps{background:#fff;border-radius:22px;padding:22px;margin-bottom:28px}.steps h3{margin:0 0 12px;font-size:19px}
 ol{margin:0;padding-left:22px;line-height:1.7}footer{color:#8c8c8c;font-size:13px;padding:0 0 32px}
-@media(max-width:860px){.grid{grid-template-columns:1fr;margin-top:-18px}.qr{display:none}h1{font-size:30px}.hero{padding:28px 0 38px}}
+@media(max-width:860px){.grid{grid-template-columns:1fr}.cat:first-child{margin-top:-18px}.qr{display:none}h1{font-size:30px}.hero{padding:28px 0 38px}}
 </style></head><body>
 <header><div class="wrap hero"><div><span class="brand">SuperTaxi</span>
 <h1>Такси, межгород и городские линии — в одном приложении</h1>
-<p class="lead">Скачайте приложение для пассажира или для водителя. Установка с этой страницы, обновления приходят сами.</p></div>
+<p class="lead">Приложения для пассажиров, водителей и сотрудников парка. Установка с этой страницы, обновления приходят сами.</p></div>
 <div class="qr">${qr}<p>Наведите камеру телефона, чтобы открыть эту страницу на нём</p></div></div></header>
-<main class="wrap"><div class="grid">${cards.join('')}</div>
+<main class="wrap">${sections.join('')}
 <section class="steps"><h3>Как установить на Android</h3><ol>
 <li>Нажмите «Скачать для Android» — файл сохранится в «Загрузки».</li>
 <li>Откройте скачанный файл. Если телефон спросит — разрешите установку из этого источника (браузера или «Файлов»).</li>

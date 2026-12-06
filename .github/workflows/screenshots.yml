@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [driver_app, client_app]
+        app: [driver_app, client_app, operator_app]
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
