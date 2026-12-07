@@ -8,7 +8,7 @@ docker compose up -d --build
 if errorlevel 1 goto fail
 echo.
 echo Готово. Откройте http://localhost:8080 и нажмите Ctrl+F5.
-echo Внизу слева в панели должна быть версия v1.3.2
+echo Внизу слева в панели должна быть версия v1.3.3
 pause
 exit /b 0
 :fail
