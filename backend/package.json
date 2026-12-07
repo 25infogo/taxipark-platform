@@ -24,6 +24,7 @@
     "e2e:surcharges": "ts-node scripts/e2e-surcharges.ts",
     "e2e:operator-panel": "ts-node scripts/e2e-operator-panel.ts",
     "e2e:no-drivers": "ts-node scripts/e2e-no-drivers.ts",
+    "e2e:broadcast": "ts-node scripts/e2e-broadcast.ts",
     "e2e:radio": "ts-node scripts/e2e-radio.ts",
     "e2e:apps-github": "ts-node scripts/e2e-apps-github.ts"
   },

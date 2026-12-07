@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS = {
   searchRadiiM: [1500, 3000, 5000, 8000],  // поэтапное расширение радиуса поиска
   offerTimeoutSec: 15,                      // время на принятие заказа водителем
   maxSearchSec: 240,                         // общий лимит поиска
+  broadcastRadiusM: 0,                       // режим «Всем сразу»: радиус от точки подачи, 0 — все водители на линии
   driversPerRound: 1,                        // сколько водителям одновременно отправлять предложение
   preorderLeadMin: 20,                       // за сколько минут до времени предзаказа начинать поиск
   cashbackPercent: 3,                        // кэшбэк бонусами за оплату картой
@@ -49,7 +50,7 @@ export const DEFAULT_SETTINGS = {
   clientFreeCancelSec: 120,                  // бесплатная отмена клиентом после назначения
   driverLocationStaleSec: 60,                // водитель без координат дольше — не участвует в поиске
   // --- v2: режим приёма заказов и приоритеты
-  dispatchMode: 'AUTO' as 'AUTO' | 'AIR' | 'HYBRID', // AUTO — система предлагает; AIR — водители берут из эфира; HYBRID — оба
+  dispatchMode: 'AUTO' as 'AUTO' | 'AIR' | 'HYBRID' | 'ALL', // AUTO — система предлагает; AIR — водители берут из эфира; HYBRID — оба; ALL — всем на линии сразу
   airDelaySec: 30,                           // в режиме HYBRID заказ попадает в эфир, если не разобран за N секунд
   airRadiusM: 8000,                          // радиус эфира вокруг водителя
   priorityWeight: 0.5,                       // приоритет 100 «сокращает» расстояние до клиента на 50%

@@ -110,7 +110,8 @@ class DriverState extends ChangeNotifier {
   Future<void> refreshAir() async {
     try {
       final r = await api.get('/driver/air');
-      airMode = r['mode'] ?? airMode;
+      // «Всем сразу» (ALL) для водителя — как авто: предложения приходят сами, эфира нет
+      airMode = r['mode'] == 'ALL' ? 'AUTO' : (r['mode'] ?? airMode);
       air = ((r['orders'] as List?) ?? []).map((e) => AirOrder.fromJson(Map<String, dynamic>.from(e))).toList();
       notifyListeners();
     } catch (_) {}

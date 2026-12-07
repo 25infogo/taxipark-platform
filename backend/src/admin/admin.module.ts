@@ -102,7 +102,7 @@ class StaffDto {
   @IsIn(['ADMIN', 'DISPATCHER']) role: 'ADMIN' | 'DISPATCHER';
 }
 class BlockDto { @IsBoolean() blocked: boolean; @IsOptional() @IsString() reason?: string; }
-class ModeDto { @IsIn(['AUTO', 'AIR', 'HYBRID']) mode: 'AUTO' | 'AIR' | 'HYBRID'; }
+class ModeDto { @IsIn(['AUTO', 'AIR', 'HYBRID', 'ALL']) mode: 'AUTO' | 'AIR' | 'HYBRID' | 'ALL'; }
 class BonusDto { @IsInt() amount: number; @IsOptional() @IsString() comment?: string; }
 class ZoneDto {
   @IsOptional() @IsString() name?: string;

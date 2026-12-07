@@ -69,9 +69,9 @@ export class PresenceService implements LocationSink {
       chain: d.chain ? '1' : '0', rating: String(d.rating), classes: car?.classes.join(',') ?? '',
     });
     const s = await this.settings.get();
-    const mode = d.acceptMode ?? s.dispatchMode;
+    const mode = s.dispatchMode === 'ALL' ? 'ALL' : (d.acceptMode ?? s.dispatchMode);
     // водители, которые видят эфир, подписываются на его обновления
-    if (mode === 'AUTO') this.rt.server?.in(`driver:${driverId}`).socketsLeave('air');
+    if (mode === 'AUTO' || mode === 'ALL') this.rt.server?.in(`driver:${driverId}`).socketsLeave('air');
     else this.rt.server?.in(`driver:${driverId}`).socketsJoin('air');
   }
 
@@ -174,6 +174,7 @@ export class PresenceService implements LocationSink {
     const st = await this.redis.hgetall(`driver:state:${driverId}`);
     if (!st.classes) return false;
     const s = await this.settings.get();
+    if (s.dispatchMode === 'ALL') return false;
     return (st.mode || s.dispatchMode) !== 'AUTO';
   }
 

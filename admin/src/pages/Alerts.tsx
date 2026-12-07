@@ -170,18 +170,19 @@ export function ModeSwitch() {
     try { const r = await api('/admin/dispatch-mode', { method: 'PUT', body: { mode: m } }); setMode(r.mode); toast.ok(`Режим: ${LABEL[m]}`); }
     catch (e) { toast.err(e); }
   };
-  const LABEL: Record<string, string> = { AUTO: 'Авто-распределение', AIR: 'Эфир', HYBRID: 'Авто + эфир' };
+  const LABEL: Record<string, string> = { AUTO: 'Авто-распределение', HYBRID: 'Авто + эфир', AIR: 'Эфир', ALL: 'Всем сразу' };
   const HINT: Record<string, string> = {
     AUTO: 'Система сама предлагает заказ лучшему водителю, водители ожидают',
     AIR: 'Водители сами выбирают и берут заказы из эфира',
     HYBRID: 'Сначала предложение водителю, неразобранные заказы уходят в эфир',
+    ALL: 'Заказ мгновенно приходит на телефон всем свободным водителям на линии, получает первый принявший',
   };
   return (
     <div className="mode-switch" title={mode ? HINT[mode] : ''}>
       {toast.node}
       <span className="muted">Приём заказов:</span>
-      {['AUTO', 'HYBRID', 'AIR'].map((m) => (
-        <button key={m} className={mode === m ? '' : 'secondary'} onClick={() => set(m)}>{LABEL[m]}</button>
+      {['AUTO', 'HYBRID', 'AIR', 'ALL'].map((m) => (
+        <button key={m} className={mode === m ? '' : 'secondary'} title={HINT[m]} onClick={() => set(m)}>{LABEL[m]}</button>
       ))}
     </div>
   );
