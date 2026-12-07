@@ -111,12 +111,15 @@ class Api {
     }();
   }
 
+  /// Адрес сервера сменился в настройках — дальнейшие запросы идут на новый адрес.
+  void rebase() => dio.options.baseUrl = '${AppConfig.apiUrl}/api';
+
   Future<dynamic> _wrap(Future<Response> f) async {
     try {
       return (await f).data;
     } on DioException catch (e) {
       final data = e.response?.data;
-      var msg = t('Нет соединения с сервером');
+      var msg = '${t('Нет соединения с сервером')} (${AppConfig.apiUrl})';
       if (data is Map && data['message'] != null) {
         msg = data['message'] is List ? (data['message'] as List).join('\n') : data['message'].toString();
       } else if (e.response != null) {

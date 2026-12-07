@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+import 'api.dart';
 import 'i18n.dart';
+import 'server.dart';
 
 /// Фирменный стиль SUPERTAXI QOROVULBOZOR: жёлтый — бренд и главная кнопка клиента, зелёный — действия водителя,
 /// синий — «вы здесь» и маршрут клиента. Приложение водителя — тёмное (buildDriverTheme).
@@ -128,7 +131,18 @@ String hhmm(DateTime d) => DateFormat('HH:mm').format(d);
 String dateTime(DateTime d) => DateFormat('dd.MM HH:mm').format(d);
 
 void showError(BuildContext context, Object e) {
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), behavior: SnackBarBehavior.floating));
+  // нет ответа сервера — сразу предлагаем сменить или найти адрес
+  SnackBarAction? action;
+  if (Api.isNetworkError(e)) {
+    Api? api;
+    Future<void> Function(String)? onSave;
+    try { api = context.read<Api>(); } catch (_) {}
+    try { onSave = context.read<Future<void> Function(String)>(); } catch (_) {}
+    action = SnackBarAction(label: t('Сервер'), onPressed: () => showServerDialog(context, api: api, onSave: onSave));
+  }
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(e.toString()), behavior: SnackBarBehavior.floating, action: action,
+      duration: action != null ? const Duration(seconds: 8) : const Duration(seconds: 4)));
 }
 
 /// Карточка-«шторка» снизу экрана.

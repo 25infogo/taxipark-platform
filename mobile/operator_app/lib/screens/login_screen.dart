@@ -18,13 +18,30 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _busy = false;
   bool _hide = true;
 
-  static bool _isLocal(String u) => RegExp(r'//(localhost|127\.0\.0\.1|10\.0\.2\.2)(:|/|$)').hasMatch(u);
+  String? _finding;
+
+  /// Поиск сервера в Wi-Fi сети (порты 3000 и 8080) — подставляет найденный адрес.
+  Future<void> _find() async {
+    setState(() => _finding = t('Ищу сервер в Wi-Fi сети…'));
+    final url = await ServerConfig.discover(progress: (p) { if (mounted) setState(() => _finding = t('Ищу сервер: {p0}', {'p0': p})); });
+    if (!mounted) return;
+    setState(() => _finding = null);
+    if (url == null) {
+      showError(context, t('Сервер не найден. Телефон и компьютер должны быть в одной Wi-Fi сети, на компьютере запущен start-windows.bat. Впишите адрес вручную (ipconfig → IPv4).'));
+    } else {
+      _server.text = url;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('Сервер найден: {p0}', {'p0': url}))));
+    }
+  }
 
   Future<void> _login() async {
-    final url = _server.text.trim().replaceAll(RegExp(r'/+$'), '');
+    final url = ServerConfig.normalize(_server.text);
     if (!RegExp(r'^https?://[^\s/]+').hasMatch(url)) return showError(context, t('Адрес сервера: http://192.168.1.5:3000 или https://домен'));
-    if (_isLocal(url)) {
-      return showError(context, t('localhost — это сам телефон. Впишите IP компьютера с сервером, например http://192.168.1.5:3000'));
+    if (ServerConfig.isLocal(url)) {
+      // localhost в телефоне — это сам телефон: ищем компьютер с сервером в сети
+      await _find();
+      if (ServerConfig.isLocal(ServerConfig.normalize(_server.text)) || !mounted) return;
+      return _login();
     }
     setState(() => _busy = true);
     try {
@@ -71,8 +88,22 @@ class _LoginScreenState extends State<LoginScreen> {
             TextField(
               controller: _server,
               keyboardType: TextInputType.url,
-              decoration: InputDecoration(labelText: t('Адрес сервера'), hintText: 'http://192.168.1.5:3000', prefixIcon: const Icon(Icons.dns_outlined)),
+              decoration: InputDecoration(
+                labelText: t('Адрес сервера'),
+                hintText: 'http://192.168.1.5:3000',
+                prefixIcon: const Icon(Icons.dns_outlined),
+                suffixIcon: IconButton(tooltip: t('Найти автоматически'), icon: const Icon(Icons.wifi_find), onPressed: _finding != null ? null : _find),
+              ),
             ),
+            if (_finding != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(children: [
+                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(_finding!, style: const TextStyle(color: AppColors.muted, fontSize: 12.5))),
+                ]),
+              ),
             const SizedBox(height: 12),
             TextField(
               controller: _phone,
@@ -112,7 +143,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           const SizedBox(height: 18),
           Text(
-            t('Сервер в офисе: телефон в той же Wi-Fi сети, адрес — IP компьютера с сервером (команда ipconfig) и порт 3000.'),
+            t('Сервер в офисе: телефон в той же Wi-Fi сети, адрес — IP компьютера с сервером (команда ipconfig) и порт 3000 или 8080. Кнопка с Wi-Fi найдёт сервер сама.'),
             style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
           ),
         ]),

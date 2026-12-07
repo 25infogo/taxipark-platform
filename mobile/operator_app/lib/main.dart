@@ -15,9 +15,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Lang.load();
   await UpdateService.initHeaders();
-  final prefs = await SharedPreferences.getInstance();
-  final saved = prefs.getString('server_url');
-  if (saved != null && saved.isNotEmpty) AppConfig.apiUrl = saved;
+  await ServerConfig.load();
   runApp(const OperatorRoot());
 }
 

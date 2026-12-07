@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'config.dart';
+import 'server.dart';
 import 'models.dart';
 import 'theme.dart';
 import 'i18n.dart';
@@ -43,6 +45,19 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _autoServer();
+  }
+
+  /// Сервер по сохранённому адресу не отвечает (сменился IP компьютера, адрес из сборки не тот) —
+  /// тихо ищем сервер в Wi-Fi сети и переключаемся на найденный.
+  Future<void> _autoServer() async {
+    if (await ServerConfig.check(AppConfig.apiUrl)) return;
+    final url = await ServerConfig.discover();
+    if (url == null || !mounted) return;
+    await ServerConfig.apply(url, api: context.read<Api>());
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('Сервер найден: {p0}', {'p0': url})), behavior: SnackBarBehavior.floating));
+    }
   }
 
   @override
@@ -122,6 +137,13 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen> with WidgetsBindingOb
     return Scaffold(
       appBar: AppBar(
         leading: _codeSent ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => _codeSent = false)) : null,
+        actions: [
+          IconButton(
+            tooltip: t('Адрес сервера'),
+            icon: const Icon(Icons.dns_outlined),
+            onPressed: () => showServerDialog(context, api: context.read<Api>()),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Padding(

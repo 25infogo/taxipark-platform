@@ -10,3 +10,4 @@ export 'src/push.dart';
 export 'src/i18n.dart';
 export 'src/update.dart';
 export 'src/support.dart';
+export 'src/server.dart';

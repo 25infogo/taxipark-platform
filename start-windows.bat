@@ -61,11 +61,20 @@ if not exist "backend\.env" (
   echo  [+] Создан файл настроек backend\.env
 )
 
-rem Телефонам (SMS-шлюз, приложения) нужен адрес компьютера в сети, а не localhost:
-rem если в backend\.env PUBLIC_URL=http://localhost:3000 - подставляем IPv4 адрес этого компьютера.
+rem Телефонам (SMS-шлюз, приложения) нужен адрес компьютера в сети, а не localhost.
+rem PUBLIC_URL в backend\.env = http://IPv4-этого-компьютера:3000; если IP сменился (Wi-Fi роутер выдал новый) - обновляем.
 set "LANIP="
-for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$f='backend\.env'; $t=[IO.File]::ReadAllText((Resolve-Path $f)); if ($t -match '(?m)^PUBLIC_URL=http://(localhost|127\.0\.0\.1):3000\s*$') { $ip=(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|VirtualBox|VMware' } | Select-Object -First 1).IPv4Address.IPAddress; if ($ip) { $t=$t -replace '(?m)^PUBLIC_URL=.*$', ('PUBLIC_URL=http://'+$ip+':3000'); [IO.File]::WriteAllText((Resolve-Path $f), $t); Write-Output $ip } }"`) do set "LANIP=%%i"
-if defined LANIP echo  [+] Адрес сервера для телефонов: http://%LANIP%:3000 (PUBLIC_URL в backend\.env)
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$f='backend\.env'; $t=[IO.File]::ReadAllText((Resolve-Path $f)); $ip=(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|VirtualBox|VMware' } | Select-Object -First 1).IPv4Address.IPAddress; if ($ip) { if (($t -match '(?m)^PUBLIC_URL=http://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.\d+\.\d+\.\d+):3000\s*$') -and ($t -notmatch ('(?m)^PUBLIC_URL=http://'+[regex]::Escape($ip)+':3000\s*$'))) { $t=$t -replace '(?m)^PUBLIC_URL=.*$', ('PUBLIC_URL=http://'+$ip+':3000'); [IO.File]::WriteAllText((Resolve-Path $f), $t) }; Write-Output $ip }"`) do set "LANIP=%%i"
+if defined LANIP echo  [+] Адрес сервера для телефонов: http://%LANIP%:3000
+
+rem Телефоны подключаются к портам 3000 и 8080 - открываем их в брандмауэре Windows один раз.
+netsh advfirewall firewall show rule name=SuperTaxi >nul 2>&1
+if not errorlevel 1 goto fwok
+echo  [+] Открываю порты 3000 и 8080 в брандмауэре Windows - подтвердите запрос Windows кнопкой "Да"
+powershell -NoProfile -Command "Start-Process netsh -Verb RunAs -Wait -ArgumentList 'advfirewall firewall add rule name=SuperTaxi dir=in action=allow protocol=TCP localport=3000,8080 profile=any'"
+netsh advfirewall firewall show rule name=SuperTaxi >nul 2>&1
+if errorlevel 1 echo  [!] Порты не открыты. Телефоны не подключатся - см. WINDOWS.md, раздел про брандмауэр.
+:fwok
 
 echo  [1/4] Сборка и запуск контейнеров. Первый раз это 5-10 минут...
 docker compose up -d --build
@@ -105,8 +114,9 @@ echo    Телефон:  +998900000000
 echo    Пароль:   admin12345
 echo.
 echo    Скачивание приложений: http://localhost:3000/download
-echo    Для телефонов (SMS-шлюз, приложения): адрес из PUBLIC_URL в backend\.env
-echo    Если телефоны не подключаются: откройте порт 3000 в брандмауэре Windows.
+if defined LANIP echo    АДРЕС СЕРВЕРА ДЛЯ ПРИЛОЖЕНИЙ НА ТЕЛЕФОНАХ: http://%LANIP%:3000
+echo    В приложении: значок сервера вверху экрана входа - "Найти автоматически".
+echo    Телефон должен быть в той же Wi-Fi сети, что и этот компьютер. localhost в телефоне не работает.
 echo    Остановить систему:     stop-windows.bat
 echo  ==========================================
 echo.

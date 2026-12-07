@@ -14,6 +14,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Lang.load();
   await UpdateService.initHeaders();
+  await ServerConfig.load(); // адрес, выбранный в телефоне, важнее адреса из сборки
   final session = Session('DRIVER');
   await session.load();
   final api = Api(session);
