@@ -80,7 +80,9 @@ export function Analytics() {
 export function Clients() {
   const toast = useToast();
   const [search, setSearch] = useState('');
-  const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search } }), [search]);
+  const [page, setPage] = useState(0);
+  const isAdmin = auth.role === 'ADMIN'; // блокировка — только администратор (сервер проверяет так же)
+  const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search, offset: page * 200 } }), [search, page]);
   const block = async (id: string, blocked: boolean) => {
     const reason = blocked ? prompt('Причина блокировки (обязательно)') : undefined;
     if (blocked && reason === null) return;
@@ -89,27 +91,36 @@ export function Clients() {
   const bonus = async (id: string) => {
     const v = prompt('Сколько бонусов начислить? (отрицательное число — списать)');
     if (!v) return;
+    const amount = Number(v.replace(/\s/g, ''));
+    if (!Number.isInteger(amount) || amount === 0) return toast.err(new Error('Введите целое число, например 5000 или -2000'));
     const comment = prompt('Комментарий (увидит клиент)') ?? undefined;
-    try { const r = await api(`/admin/clients/${id}/bonus`, { method: 'POST', body: { amount: Number(v), comment } }); toast.ok(`Баланс бонусов: ${r.balance}`); reload(); }
+    try { const r = await api(`/admin/clients/${id}/bonus`, { method: 'POST', body: { amount, comment } }); toast.ok(`Баланс бонусов: ${r.balance}`); reload(); }
     catch (e) { toast.err(e); }
   };
   return (
     <Card title="Клиенты">
       {toast.node}
-      <div className="filters"><input placeholder="Телефон или имя" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <div className="filters"><input placeholder="Телефон или имя" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} /></div>
       <table>
-        <thead><tr><th>Клиент</th><th>Заказов</th><th>Рейтинг</th><th>Бонусы</th><th>Регистрация</th><th /></tr></thead>
+        <thead><tr><th>Клиент</th><th>Заказов</th><th>Последний заказ</th><th>Рейтинг</th><th>Бонусы</th><th>Регистрация</th><th /></tr></thead>
         <tbody>{(data ?? []).map((c) => (
-          <tr key={c.id}>
-            <td>{c.name ?? '—'}<div className="muted">{c.phone}</div></td><td>{c.orders}</td><td>★ {c.rating}</td>
+          <tr key={c.id} style={c.blocked ? { opacity: 0.65 } : undefined}>
+            <td>{c.name ?? '—'}{c.blocked && <span className="badge" style={{ background: '#dc2626', marginLeft: 8 }}>заблокирован</span>}<div className="muted">{c.phone}</div></td>
+            <td>{c.orders}</td><td>{c.lastOrderAt ? fmt.dt(c.lastOrderAt) : <span className="muted">—</span>}</td><td>★ {c.rating}</td>
             <td>{c.bonusBalance}</td><td>{fmt.dt(c.createdAt)}</td>
             <td><div className="actions" style={{ marginTop: 0 }}>
               <button className="secondary" onClick={() => bonus(c.id)}>Бонусы</button>
-              <button className={c.blocked ? 'secondary' : 'danger'} onClick={() => block(c.id, !c.blocked)}>{c.blocked ? 'Разблокировать' : 'Заблокировать'}</button>
+              {isAdmin && <button className={c.blocked ? 'secondary' : 'danger'} onClick={() => block(c.id, !c.blocked)}>{c.blocked ? 'Разблокировать' : 'Заблокировать'}</button>}
             </div></td>
           </tr>
         ))}</tbody>
       </table>
+      {!data?.length && <p className="muted">Клиентов не найдено</p>}
+      <div className="pager">
+        <button className="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>← Назад</button>
+        <span>стр. {page + 1}</span>
+        <button className="ghost" disabled={(data?.length ?? 0) < 200} onClick={() => setPage(page + 1)}>Вперёд →</button>
+      </div>
     </Card>
   );
 }

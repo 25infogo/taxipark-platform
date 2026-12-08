@@ -1,9 +1,15 @@
 // Заказы: список с фильтрами, карточка заказа (назначение, отмена, перезапуск поиска), заказ по телефону.
 import { useEffect, useState } from 'react';
-import { api, fmt, realtime, STATUS } from '../api';
+import { api, CANCELLED_BY, driverLabel, fmt, payText, realtime, STATUS } from '../api';
 import { Badge, Card, Modal, useAsync, useToast } from '../ui';
+import { NewOrder } from './NewOrder';
 
-import { geocode } from '../maps';
+
+/** Расстояние по прямой, км — для сортировки водителей при назначении. */
+const dist = (a: number, b: number, c: number, d: number) => {
+  const r = Math.PI / 180, x = Math.sin(((c - a) * r) / 2), y = Math.sin(((d - b) * r) / 2);
+  return 12742 * Math.asin(Math.sqrt(x * x + Math.cos(a * r) * Math.cos(c * r) * y * y));
+};
 
 export function OrderModal({ id, onClose }: { id: string; onClose: () => void }) {
   const toast = useToast();
@@ -31,11 +37,11 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
               const reason = prompt(`Причина снятия доплаты «${x.nameRu}» (обязательно)`);
               if (reason !== null) act(() => api(`/admin/orders/${o.id}/surcharges/${x.id}`, { method: 'DELETE', body: { reason } }), 'Доплата снята, итог и комиссия пересчитаны');
             }}>снять</button></span>))}</div></>}
-        <div>Оплата</div><div>{o.paymentMethod} · {o.paymentStatus}</div>
-        <div>Водитель</div><div>{o.driver ? `${o.driver.name} · ${o.driver.phone} · ${o.driver.car?.brand ?? ''} ${o.driver.car?.plate ?? ''}` : '—'}</div>
+        <div>Оплата</div><div>{payText(o.paymentMethod, o.paymentStatus)}</div>
+        <div>Водитель</div><div>{o.driver ? [o.driver.callsign, o.driver.name, o.driver.phone, [o.driver.car?.brand, o.driver.car?.model, o.driver.car?.plate].filter(Boolean).join(' ')].filter(Boolean).join(' · ') : '—'}</div>
         <div>Время</div><div>создан {fmt.dt(o.createdAt)}{o.scheduledAt ? ` · подача ${fmt.dt(o.scheduledAt)}` : ''}{o.completedAt ? ` · завершён ${fmt.dt(o.completedAt)}` : ''}</div>
         {o.comment && <><div>Комментарий</div><div>{o.comment}</div></>}
-        {o.cancelReason && <><div>Причина отмены</div><div>{o.cancelledBy}: {o.cancelReason}</div></>}
+        {o.status === 'CANCELLED' && <><div>Отменил</div><div>{CANCELLED_BY[o.cancelledBy] ?? o.cancelledBy ?? '—'}{o.cancelReason ? ` — ${o.cancelReason}` : ' (причина не указана)'}</div></>}
         {o.clientRating && <><div>Оценка клиента</div><div>{'★'.repeat(o.clientRating)} {o.clientReview}</div></>}
       </div>
       {open && (
@@ -44,7 +50,10 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
             <>
               <select value={driverId} onChange={(e) => setDriverId(e.target.value)}>
                 <option value="">— выбрать свободного водителя —</option>
-                {(online ?? []).filter((d) => !d.busy).map((d) => <option key={d.driverId} value={d.driverId}>{d.driverId.slice(0, 8)} · {d.classes.join(', ')}</option>)}
+                {(online ?? []).filter((d) => !d.busy && !d.breakSince)
+                  .map((d) => ({ ...d, km: o.fromLat != null ? dist(d.lat, d.lng, o.fromLat, o.fromLng) : null }))
+                  .sort((a, b) => (a.km ?? 0) - (b.km ?? 0))
+                  .map((d) => <option key={d.driverId} value={d.driverId}>{driverLabel(d)}{d.km != null ? ` · ${d.km.toFixed(1)} км` : ''}</option>)}
               </select>
               <button disabled={!driverId} onClick={() => act(() => api(`/admin/orders/${id}/assign`, { method: 'POST', body: { driverId } }), 'Водитель назначен')}>Назначить</button>
             </>
@@ -71,10 +80,14 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
 export default function Orders() {
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
+  const [day, setDay] = useState('');
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const { data, reload } = useAsync(() => api<any[]>('/admin/orders', { query: { status, search, limit: 50, offset: page * 50 } }), [status, search, page]);
+  const { data, reload } = useAsync(() => api<any[]>('/admin/orders', { query: {
+    status, search, limit: 50, offset: page * 50,
+    ...(day ? { from: new Date(`${day}T00:00:00`).toISOString(), to: new Date(`${day}T23:59:59.999`).toISOString() } : {}),
+  } }), [status, search, day, page]);
 
   useEffect(() => {
     const s = realtime();
@@ -91,21 +104,23 @@ export default function Orders() {
           <option value="SEARCHING,ASSIGNED,ARRIVED,IN_PROGRESS">Активные</option>
           {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
         </select>
-        <input placeholder="№ заказа или телефон" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />
+        <input type="date" value={day} title="Заказы за день" onChange={(e) => { setDay(e.target.value); setPage(0); }} />
+        <input placeholder="№ заказа, телефон или имя клиента" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />
       </div>
       <table>
-        <thead><tr><th>№</th><th>Создан</th><th>Статус</th><th>Клиент</th><th>Маршрут</th><th>Тариф</th><th>Сумма</th><th>Оплата</th></tr></thead>
+        <thead><tr><th>№</th><th>Создан</th><th>Статус</th><th>Клиент</th><th>Маршрут</th><th>Водитель</th><th>Тариф</th><th>Сумма</th><th>Оплата</th></tr></thead>
         <tbody>
           {(data ?? []).map((o) => (
             <tr key={o.id} onClick={() => setOpenId(o.id)} className="clickable">
               <td>{o.number}</td>
-              <td>{fmt.dt(o.scheduledAt ?? o.createdAt)}</td>
+              <td>{fmt.dt(o.createdAt)}{o.scheduledAt && <div className="muted">подача {fmt.dt(o.scheduledAt)}</div>}</td>
               <td><Badge status={o.status} />{o.surge > 1 && <span className="muted"> ×{o.surge}</span>}</td>
               <td>{o.clientName ?? ''} {o.clientPhone}</td>
               <td className="ellipsis">{o.fromAddress} → {o.toAddress ?? '…'}</td>
+              <td>{o.driverId ? driverLabel({ callsign: o.driverCallsign, name: o.driverName }) : <span className="muted">—</span>}</td>
               <td>{o.tariff}</td>
               <td>{fmt.sum(o.finalPrice ?? o.estimatedPrice)}</td>
-              <td>{o.paymentMethod}{o.paymentStatus === 'PENDING' ? ' (ожид.)' : ''}</td>
+              <td>{payText(o.paymentMethod, o.paymentStatus)}</td>
             </tr>
           ))}
         </tbody>
@@ -121,37 +136,4 @@ export default function Orders() {
   );
 }
 
-
-export function NewOrder({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
-  const { data: tariffs } = useAsync(() => api<any[]>('/tariffs'), []);
-  const [f, setF] = useState({ phone: '+998', name: '', from: '', to: '', tariffId: '', comment: '', scheduledAt: '' });
-  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const submit = async () => {
-    try {
-      const from = await geocode(f.from);
-      const to = f.to ? await geocode(f.to) : undefined;
-      const o = await api('/admin/orders', { method: 'POST', body: {
-        phone: f.phone, name: f.name || undefined, from, to, tariffId: f.tariffId || tariffs?.[0]?.id,
-        comment: f.comment || undefined, scheduledAt: f.scheduledAt ? new Date(f.scheduledAt).toISOString() : undefined,
-      } });
-      toast.ok(`Заказ №${o.number} создан`);
-      setTimeout(onClose, 800);
-    } catch (e) { toast.err(e); }
-  };
-  return (
-    <Modal title="Заказ по телефону" onClose={onClose}>
-      {toast.node}
-      <div className="form">
-        <label>Телефон клиента<input value={f.phone} onChange={set('phone')} /></label>
-        <label>Имя<input value={f.name} onChange={set('name')} /></label>
-        <label>Откуда<input value={f.from} onChange={set('from')} placeholder="Бухара, ул. Бахоуддина Накшбанда, 25" /></label>
-        <label>Куда<input value={f.to} onChange={set('to')} placeholder="можно оставить пустым — по счётчику" /></label>
-        <label>Тариф<select value={f.tariffId} onChange={set('tariffId')}>{(tariffs ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-        <label>Подача ко времени<input type="datetime-local" value={f.scheduledAt} onChange={set('scheduledAt')} /></label>
-        <label>Комментарий<input value={f.comment} onChange={set('comment')} /></label>
-        <button onClick={submit}>Создать заказ</button>
-      </div>
-    </Modal>
-  );
-}
+export { NewOrder };

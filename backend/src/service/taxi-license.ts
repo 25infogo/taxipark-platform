@@ -117,10 +117,12 @@ export class TaxiLicenseService {
       plate: cars.plate, car: sql<string>`concat_ws(' ', ${cars.color}, ${cars.brand}, ${cars.model})`,
       number: drivers.taxiLicenseNumber, expiresAt: drivers.taxiLicenseExpiresAt, status: drivers.taxiLicenseStatus,
       comment: drivers.taxiLicenseComment, submittedAt: drivers.taxiLicenseSubmittedAt, reviewedAt: drivers.taxiLicenseReviewedAt,
-      reviewedBy: sql<string | null>`(select name from users r where r.id = ${drivers.taxiLicenseReviewedBy})`,
-      docId: sql<string | null>`(select id from driver_documents dd where dd.driver_id = ${drivers.id} and dd.type = 'TAXI_LICENSE')`,
+      // Внутри подзапроса колонки внешней таблицы пишутся с именем таблицы: ${drivers.id} в drizzle даёт голое "id",
+      // и Postgres берёт его из таблицы подзапроса (dd.id, d2.id) — подзапрос молча возвращал не то.
+      reviewedBy: sql<string | null>`(select r.name from users r where r.id = "drivers"."taxi_license_reviewed_by")`,
+      docId: sql<string | null>`(select dd.id from driver_documents dd where dd.driver_id = "drivers"."id" and dd.type = 'TAXI_LICENSE' order by dd.created_at desc limit 1)`,
       // тот же номер лицензии у другого водителя — повод присмотреться
-      duplicate: sql<boolean>`exists(select 1 from drivers d2 where d2.id <> ${drivers.id} and d2.taxi_license_number = ${drivers.taxiLicenseNumber})`,
+      duplicate: sql<boolean>`exists(select 1 from drivers d2 where d2.id <> "drivers"."id" and d2.taxi_license_number = "drivers"."taxi_license_number")`,
     }).from(drivers).innerJoin(users, eq(users.id, drivers.userId)).leftJoin(cars, eq(cars.driverId, drivers.id))
       .where(conds.length ? and(...conds) : undefined)
       .orderBy(sql`case ${drivers.taxiLicenseStatus} when 'PENDING' then 0 when 'EXPIRED' then 1 when 'REJECTED' then 2 else 3 end`,

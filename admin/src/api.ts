@@ -65,6 +65,15 @@ export const fmt = {
   dt: (s?: string | null) => (s ? new Date(s).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'),
 };
 
+/** Подписи вместо служебных кодов оплаты и отмены. */
+export const PAY_METHOD: Record<string, string> = { CASH: 'Наличные', CARD: 'Карта', CLICK: 'Click', PAYME: 'Payme' };
+export const PAY_STATUS: Record<string, string> = { NOT_REQUIRED: '', PENDING: 'ожидает оплаты', PAID: 'оплачено', FAILED: 'ошибка оплаты', REFUNDED: 'возврат' };
+export const CANCELLED_BY: Record<string, string> = { CLIENT: 'клиент', DRIVER: 'водитель', DISPATCHER: 'оператор', SYSTEM: 'система (нет машин)' };
+export const payText = (m?: string, s?: string) => [PAY_METHOD[m ?? ''] ?? m ?? '—', PAY_STATUS[s ?? ''] ?? s].filter(Boolean).join(' · ');
+/** Имя водителя для списков: «ST-110 · Шухрат Жураев · 80 L 341 DA». */
+export const driverLabel = (d: { callsign?: string | null; name?: string | null; plate?: string | null }) =>
+  [d.callsign, d.name, d.plate].filter(Boolean).join(' · ') || 'водитель без имени';
+
 export const STATUS: Record<string, { label: string; color: string }> = {
   SCHEDULED: { label: 'Предзаказ', color: '#6b7280' },
   SEARCHING: { label: 'Поиск', color: '#d97706' },

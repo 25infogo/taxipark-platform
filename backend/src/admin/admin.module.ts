@@ -1,6 +1,6 @@
 // API админ-панели и диспетчерской.
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Injectable, Logger, Module, NotFoundException, Param, Patch, Post, Put, Query, Res,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import type { Response } from 'express';
@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
 import { and, desc, eq, gte, ilike, inArray, lte, ne, or, sql, SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { Auth, CurrentUser, JwtUser } from '../common/auth';
 import { DB, InjectDb, SettingsService } from '../common/infra';
 import { WalletService, PointDto, PricingService } from '../billing/billing.module';
@@ -23,7 +24,7 @@ import { NoDriversWatch } from '../orders/no-drivers.service';
 import { PushService } from '../notifications/notifications';
 import { PricingZonesController, SurchargesAdminController } from './pricing-zones.controller';
 import {
-  cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
+  cards, cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
 
 class OrdersQuery {
@@ -257,18 +258,27 @@ class AdminController {
     if (q.status) conds.push(inArray(orders.status, q.status.split(',') as any));
     if (q.from) conds.push(gte(orders.createdAt, new Date(q.from)));
     if (q.to) conds.push(lte(orders.createdAt, new Date(q.to)));
-    if (q.search) {
-      const n = Number(q.search);
-      conds.push(or(ilike(users.phone, `%${q.search}%`), ...(Number.isInteger(n) ? [eq(orders.number, n)] : []))!);
+    const search = q.search?.trim();
+    if (search) {
+      // «+998 91 156-05-22», «911560522» и «#139» находят одно и то же; буквы — поиск по имени клиента
+      const digits = search.replace(/\D/g, '');
+      const n = Number(search.replace(/^#/, ''));
+      conds.push(or(
+        ilike(users.name, `%${search.replace(/[%_\\]/g, '')}%`),
+        ...(digits.length >= 3 ? [ilike(users.phone, `%${digits}%`)] : []),
+        ...(Number.isInteger(n) && n > 0 ? [eq(orders.number, n)] : []),
+      )!);
     }
+    const dUser = alias(users, 'driver_user');
     return this.db.select({
       id: orders.id, number: orders.number, status: orders.status, createdAt: orders.createdAt,
       scheduledAt: orders.scheduledAt, fromAddress: orders.fromAddress, toAddress: orders.toAddress,
       fromLat: orders.fromLat, fromLng: orders.fromLng, toLat: orders.toLat, toLng: orders.toLng,
       estimatedPrice: orders.estimatedPrice, finalPrice: orders.finalPrice, paymentMethod: orders.paymentMethod,
       paymentStatus: orders.paymentStatus, tariff: tariffs.name, clientPhone: users.phone, clientName: users.name,
-      driverId: orders.driverId, surge: orders.surge,
+      driverId: orders.driverId, surge: orders.surge, driverCallsign: drivers.callsign, driverName: dUser.name,
     }).from(orders).innerJoin(users, eq(users.id, orders.clientId)).innerJoin(tariffs, eq(tariffs.id, orders.tariffId))
+      .leftJoin(drivers, eq(drivers.id, orders.driverId)).leftJoin(dUser, eq(dUser.id, drivers.userId))
       .where(conds.length ? and(...conds) : undefined)
       .orderBy(desc(orders.createdAt)).limit(Math.min(q.limit ?? 50, 200)).offset(q.offset ?? 0);
   }
@@ -278,8 +288,14 @@ class AdminController {
   /** Заказ по телефону: диспетчер оформляет поездку за клиента (клиент создаётся, если его нет). */
   @Post('orders')
   async createOrder(@CurrentUser() u: JwtUser, @Body() dto: DispatcherOrderDto) {
+    const name = dto.name?.trim() || null;
     let [client] = await this.db.select().from(users).where(eq(users.phone, dto.phone));
-    if (!client) [client] = await this.db.insert(users).values({ phone: dto.phone, name: dto.name }).returning();
+    if (!client) [client] = await this.db.insert(users).values({ phone: dto.phone, name }).returning();
+    else if (name && client.role === 'CLIENT' && name !== client.name) {
+      // оператор уточнил имя клиента — сохраняем (имя водителя или сотрудника с этим номером не трогаем)
+      [client] = await this.db.update(users).set({ name }).where(eq(users.id, client.id)).returning();
+    }
+    if (client.blocked) throw new ForbiddenException('Клиент заблокирован — заказ не создан');
     return this.orders.create(client.id, {
       from: dto.from, to: dto.to, tariffId: dto.tariffId, paymentMethod: dto.paymentMethod ?? 'CASH', comment: dto.comment,
       scheduledAt: dto.scheduledAt, entrance: dto.entrance,
@@ -439,13 +455,42 @@ class AdminController {
   // ---------------------------------------------------------------- клиенты
 
   @Get('clients')
-  clients(@Query('search') search?: string) {
+  clients(@Query('search') search?: string, @Query('offset') offset?: string) {
+    const conds: SQL[] = [eq(users.role, 'CLIENT')]; // водители, операторы и администраторы — не клиенты
+    const q = search?.trim();
+    if (q) {
+      const digits = q.replace(/\D/g, '');
+      conds.push(or(ilike(users.name, `%${q.replace(/[%_\\]/g, '')}%`), ...(digits.length >= 3 ? [ilike(users.phone, `%${digits}%`)] : []))!);
+    }
     return this.db.select({
       id: users.id, phone: users.phone, name: users.name, rating: users.rating, bonusBalance: users.bonusBalance,
       blocked: users.blocked, createdAt: users.createdAt,
-      orders: sql<number>`(select count(*)::int from ${orders} where ${orders.clientId} = ${users.id})`,
-    }).from(users).where(search ? or(ilike(users.phone, `%${search}%`), ilike(users.name, `%${search}%`)) : undefined)
-      .orderBy(desc(users.createdAt)).limit(200);
+      // колонки внешней таблицы — с именем таблицы (см. taxi-license.ts): иначе считалось orders.client_id = orders.id → 0
+      orders: sql<number>`(select count(*)::int from orders o where o.client_id = "users"."id")`,
+      lastOrderAt: sql<string | null>`(select max(o.created_at) from orders o where o.client_id = "users"."id")`,
+    }).from(users).where(and(...conds))
+      .orderBy(desc(users.createdAt)).limit(200).offset(Math.max(0, Number(offset) || 0));
+  }
+
+  /** Заказ по телефону: кто звонит — имя, сколько поездок, активные заказы и его частые адреса (подсказки «Откуда/Куда»). */
+  @Get('clients/lookup')
+  async clientLookup(@Query('phone') phone = '') {
+    if (!/^\+998\d{9}$/.test(phone)) throw new BadRequestException('Телефон в формате +998XXXXXXXXX');
+    const [u] = await this.db.select({ id: users.id, name: users.name, role: users.role, blocked: users.blocked, rating: users.rating })
+      .from(users).where(eq(users.phone, phone));
+    if (!u) return { client: null, active: [], recent: [] };
+    const [{ total }] = await this.db.select({ total: sql<number>`count(*)::int` }).from(orders).where(eq(orders.clientId, u.id));
+    const active = await this.db.select({ id: orders.id, number: orders.number, status: orders.status, fromAddress: orders.fromAddress })
+      .from(orders).where(and(eq(orders.clientId, u.id), inArray(orders.status, ['SEARCHING', 'ASSIGNED', 'ARRIVED', 'IN_PROGRESS', 'SCHEDULED']))).limit(5);
+    const recent = (await this.db.execute(sql`
+      select address, (array_agg(lat order by at desc))[1] as lat, (array_agg(lng order by at desc))[1] as lng, count(*)::int as n
+      from (select from_address address, from_lat lat, from_lng lng, created_at at from orders where client_id = ${u.id}
+            union all
+            select to_address, to_lat, to_lng, created_at from orders where client_id = ${u.id} and to_address is not null and to_lat is not null) t
+      group by address order by n desc, max(at) desc limit 6`)).rows;
+    // «Карта» в заказе по телефону — автосписание с привязанной карты клиента, без карты сервер заказ не примет
+    const [card] = await this.db.select({ masked: cards.masked }).from(cards).where(eq(cards.userId, u.id)).limit(1);
+    return { client: { ...u, orders: total, card: card?.masked ?? null }, active, recent };
   }
 
   /** Начисление (или списание отрицательной суммой) бонусов клиенту оператором. */

@@ -247,15 +247,63 @@ export class GoogleGeoService {
     }));
   }
 
+  /** Адреса из прошлых заказов парка («откуда» и «куда»): работают без интернета, самые частые — первыми. */
+  async historySearch(q: string, limit: number) {
+    const like = `%${q.trim().replace(/[%_\\]/g, '')}%`;
+    const rows = (await this.db.execute(sql`
+      select address, (array_agg(lat order by at desc))[1] as lat, (array_agg(lng order by at desc))[1] as lng, count(*)::int as n
+      from (select from_address address, from_lat lat, from_lng lng, created_at at from orders where from_address ilike ${like}
+            union all
+            select to_address, to_lat, to_lng, created_at from orders where to_address ilike ${like} and to_lat is not null) t
+      group by address order by n desc, max(at) desc limit ${limit}`)).rows as { address: string; lat: number; lng: number; n: number }[];
+    return rows.map((r) => ({ title: r.address, subtitle: `заказов по адресу: ${r.n}`, lat: Number(r.lat), lng: Number(r.lng), source: 'history' as const }));
+  }
+
   private async osmSearch(q: string, limit: number, lang: 'ru' | 'uz' = 'ru') {
     const own = await this.placesSearch(q, limit, lang);
     if (own.length >= limit) return own;
     const box = `&viewbox=${BOX.sw[1]},${BOX.ne[0]},${BOX.ne[1]},${BOX.sw[0]}`;
     const url = (bounded: boolean) => this.nominatim(`/search?format=jsonv2&addressdetails=1&limit=${limit}&countrycodes=uz&accept-language=${lang}&q=${encodeURIComponent(q)}${box}${bounded ? '&bounded=1' : ''}`);
-    let list: any[] = await this.osmGet(url(true), lang);          // сначала Бухарская область
-    if (!list.length) list = await this.osmGet(url(false), lang);  // затем весь Узбекистан
+    let list: any[];
+    try {
+      list = await this.osmGet(url(true), lang);                   // сначала Бухарская область
+      if (!list.length) list = await this.osmGet(url(false), lang); // затем весь Узбекистан
+    } catch (e) {
+      if (own.length) return own; // нет интернета, но место есть в справочнике — отвечаем справочником
+      throw e;
+    }
     const osm = list.map((r) => ({ ...this.osmTitle(r), lat: Number(r.lat), lng: Number(r.lon), source: 'osm' as const }));
     return [...own, ...osm].slice(0, limit);
+  }
+
+  /**
+   * Подсказки адреса для формы «Заказ по телефону» в панели: справочник мест и адреса прошлых заказов (без интернета),
+   * затем карта, выбранная в настройках (OSM — сразу с точкой; Google — placeId, точку даёт /geo/place/:id;
+   * Яндекс ищется в браузере). Ошибка внешней карты не прячет местные подсказки — она приходит полем error.
+   */
+  async panelSuggest(q: string, userId?: string) {
+    if (q.trim().length < 2) return { items: [], error: null };
+    const lang = await this.userLang(userId);
+    const seen = new Set<string>();
+    const items: any[] = [];
+    const add = (x: any) => { const k = String(x.title).toLowerCase(); if (!seen.has(k)) { seen.add(k); items.push(x); } };
+    (await this.placesSearch(q, 5, lang)).forEach(add);
+    (await this.historySearch(q, 5)).forEach(add);
+    let error: string | null = null;
+    if (q.trim().length >= 3) {
+      const provider = (await this.settings.get()).mapProvider;
+      try {
+        if (provider === 'osm') {
+          await this.osmLimit(userId);
+          (await this.osmSearch(q, 6, lang)).filter((x) => x.source === 'osm').forEach(add);
+        } else if (provider === 'google') {
+          (await this.suggest(q, {}, undefined, userId)).forEach((x: any) => add({ ...x, source: 'google' }));
+        }
+      } catch (e: any) {
+        error = e?.message ?? 'Сервис карт недоступен';
+      }
+    }
+    return { items: items.slice(0, 12), error };
   }
 
   /** Адрес → точка (панель: резерв, когда геокодер Яндекса отказал, и основной поиск в режиме OSM). */
@@ -378,6 +426,9 @@ export class MapsController {
     if (q.trim().length < 3) throw new BadRequestException('Введите адрес');
     return this.g.geocode(q.slice(0, 200), u.sub);
   }
+
+  @Get('admin/address-suggest') @Auth('ADMIN', 'DISPATCHER')
+  addressSuggest(@CurrentUser() u: JwtUser, @Query('q') q = '') { return this.g.panelSuggest(q.slice(0, 120), u.sub); }
 
   @Get('geo/osm') @Auth()
   osm(@CurrentUser() u: JwtUser, @Query('q') q = '') {

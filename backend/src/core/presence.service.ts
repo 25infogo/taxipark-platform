@@ -248,6 +248,17 @@ export class PresenceService implements LocationSink {
         orderNumber: null as number | null, orderStatus: null as string | null, remainM: null as number | null, etaMin: null as number | null,
       });
     }
+    // позывной, имя и номер машины — чтобы оператор выбирал водителя по-человечески, а не по ID
+    if (res.length) {
+      const who = await this.db.select({ id: drivers.id, callsign: drivers.callsign, name: users.name, plate: cars.plate })
+        .from(drivers).innerJoin(users, eq(users.id, drivers.userId)).leftJoin(cars, eq(cars.driverId, drivers.id))
+        .where(inArray(drivers.id, res.map((r) => r.driverId)));
+      const byDriver = new Map(who.map((w) => [w.id, w]));
+      for (const r of res as any[]) {
+        const w = byDriver.get(r.driverId);
+        r.callsign = w?.callsign ?? null; r.name = w?.name ?? null; r.plate = w?.plate ?? null;
+      }
+    }
     const orderIds = res.map((r) => r.order).filter((x): x is string => !!x);
     if (orderIds.length) {
       const rows = await this.db.select({ id: orders.id, number: orders.number, status: orders.status, fromLat: orders.fromLat, fromLng: orders.fromLng,

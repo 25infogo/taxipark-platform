@@ -258,3 +258,23 @@ input.color-in { width: 72px; height: 38px; padding: 3px; border-radius: 10px; }
 /* временная растровая подложка OSM в тёмной теме и подпись о ней */
 .tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
 .map-note { background: #0b1220d9; color: #fde68a; padding: 4px 8px; border-radius: 6px; font-size: 11.5px; }
+
+/* Заказ по телефону: форма слева, карта справа; подсказки адреса */
+.modal.wide { width: min(1180px, 100%); }
+.neworder { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+.neworder .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.neworder .form select, .neworder .form input { width: 100%; min-width: 0; box-sizing: border-box; }
+.neworder-map { height: 520px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
+@media (max-width: 900px) { .neworder { grid-template-columns: 1fr; } .neworder-map { height: 300px; } }
+.addr-field { position: relative; }
+.suggest { position: absolute; top: 62px; left: 0; right: 0; z-index: 20; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0,0,0,.35); max-height: 300px; overflow-y: auto; }
+.suggest-item { padding: 8px 12px; cursor: pointer; color: var(--ink); font-size: 13px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.suggest-item:hover { background: rgba(34,197,94,.12); }
+.suggest-src { margin-left: auto; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: transparent; border: 1px solid var(--line); color: var(--ink); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 500; }
+.addr-ok { color: #22c55e; }
+.client-info { font-size: 13px; color: var(--ink); background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.client-info .warn { margin-top: 6px; color: #f59e0b; } .client-info .warn.danger { color: #ef4444; }
+.price-line { font-size: 14px; padding: 6px 0; }

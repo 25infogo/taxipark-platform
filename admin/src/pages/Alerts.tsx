@@ -1,9 +1,9 @@
 // Глобальные оповещения диспетчерской: карточка входящего звонка, тревога SOS, события выплат и обращений.
 import { useEffect, useState } from 'react';
-import { geocode } from '../maps';
-import { api, fmt, realtime } from '../api';
-import { Modal, useAsync, useToast } from '../ui';
+import { api, fmt, realtime, STATUS } from '../api';
+import { Modal, useToast } from '../ui';
 import { OrderModal } from './Orders';
+import { NewOrder, normalizePhone } from './NewOrder';
 
 /** Короткий звуковой сигнал (Web Audio) — без файлов. */
 export function beep(times = 1, freq = 880) {
@@ -18,61 +18,23 @@ export function beep(times = 1, freq = 880) {
   } catch { /* браузер заблокировал звук до первого клика */ }
 }
 
-/** Быстрый заказ по звонку: адреса клиента — в один клик, тариф последней поездки. */
+/** Карточка входящего звонка: кто звонит и сколько ездил; «Оформить заказ» открывает полную форму с подсказками адресов. */
 export function CallCard({ card, onClose }: { card: any; onClose: () => void }) {
-  const toast = useToast();
-  const { data: tariffs } = useAsync(() => api<any[]>('/tariffs'), []);
-  const [from, setFrom] = useState<any>(card.addresses?.[0] ?? null);
-  const [to, setTo] = useState<any>(null);
-  const [tariffId, setTariffId] = useState<string>(card.lastTariffId ?? '');
-  const [name, setName] = useState(card.client?.name ?? '');
-  const [comment, setComment] = useState('');
-  const [fromText, setFromText] = useState('');
-  const [toText, setToText] = useState('');
-
-
-  const create = async () => {
-    try {
-      const f = from ?? (fromText ? await geocode(fromText) : null);
-      if (!f) throw new Error('Укажите адрес подачи');
-      const t = to ?? (toText ? await geocode(toText) : undefined);
-      const o = await api('/admin/orders', { method: 'POST', body: {
-        phone: card.phone, name: name || undefined, from: { address: f.address, lat: f.lat, lng: f.lng },
-        to: t ? { address: t.address, lat: t.lat, lng: t.lng } : undefined, tariffId: tariffId || tariffs?.[0]?.id, comment: comment || undefined,
-      } });
-      toast.ok(`Заказ №${o.number} создан, идёт поиск`);
-      setTimeout(onClose, 900);
-    } catch (e) { toast.err(e); }
-  };
-
-  const chip = (a: any, sel: any, set: (x: any) => void) => (
-    <button key={a.address} className={sel?.address === a.address ? '' : 'secondary'} onClick={() => set(sel?.address === a.address ? null : a)}>
-      {a.address}{a.count > 1 ? ` · ${a.count}` : ''}
-    </button>
-  );
-
+  const [ordering, setOrdering] = useState(false);
+  if (ordering) return <NewOrder phone={card.phone} onClose={onClose} />;
   return (
     <Modal title={`Входящий звонок · ${card.phone}${card.ext ? ` → доб. ${card.ext}` : ''}`} onClose={onClose}>
-      {toast.node}
       {card.client ? (
         <div className="kv">
           <div>Клиент</div><div><b>{card.client.name ?? 'без имени'}</b> · ★{card.client.rating} · бонусы {card.client.bonusBalance}{card.client.blocked && <span className="neg"> · ЗАБЛОКИРОВАН</span>}</div>
           <div>Поездок</div><div>{card.stats?.completed} выполнено из {card.stats?.total}, отмен клиентом {card.stats?.cancelled}</div>
-          {card.active && <><div>Активный заказ</div><div className="neg">№{card.active.number} · {card.active.status} · {card.active.fromAddress}</div></>}
+          {card.active && <><div>Активный заказ</div><div className="neg">№{card.active.number} · {STATUS[card.active.status]?.label ?? card.active.status} · {card.active.fromAddress}</div></>}
+          {(card.addresses ?? []).length > 0 && <><div>Частые адреса</div><div>{card.addresses.slice(0, 4).map((a: any) => a.address).join(' · ')}</div></>}
         </div>
       ) : <p className="muted">Новый клиент — будет зарегистрирован при оформлении заказа.</p>}
-      <div className="form" style={{ marginTop: 12 }}>
-        <label>Имя<input value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label>Откуда</label>
-        <div className="actions" style={{ marginTop: 0 }}>{(card.addresses ?? []).map((a: any) => chip(a, from, setFrom))}</div>
-        {!from && <input placeholder="Адрес подачи" value={fromText} onChange={(e) => setFromText(e.target.value)} />}
-        <label>Куда</label>
-        <div className="actions" style={{ marginTop: 0 }}>{(card.addresses ?? []).filter((a: any) => a.address !== from?.address).map((a: any) => chip(a, to, setTo))}</div>
-        {!to && <input placeholder="Адрес назначения (можно пусто — по счётчику)" value={toText} onChange={(e) => setToText(e.target.value)} />}
-        <label>Тариф<select value={tariffId} onChange={(e) => setTariffId(e.target.value)}>
-          {(tariffs ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-        <label>Комментарий<input value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-        <button onClick={create}>Создать заказ</button>
+      <div className="actions">
+        <button onClick={() => setOrdering(true)} disabled={card.client?.blocked}>Оформить заказ</button>
+        <button className="secondary" onClick={onClose}>Закрыть</button>
       </div>
     </Modal>
   );
@@ -196,7 +158,7 @@ export function PhoneLookup() {
   return (
     <>
       {toast.node}
-      <form className="lookup" onSubmit={async (e) => { e.preventDefault(); try { setCard(await api(`/admin/callers/${encodeURIComponent(phone)}`)); } catch (er) { toast.err(er); } }}>
+      <form className="lookup" onSubmit={async (e) => { e.preventDefault(); try { setCard(await api(`/admin/callers/${encodeURIComponent(normalizePhone(phone))}`)); } catch (er) { toast.err(er); } }}>
         <input placeholder="Телефон клиента" value={phone} onChange={(e) => setPhone(e.target.value)} />
         <button className="secondary">Найти</button>
       </form>

@@ -18,7 +18,7 @@ export class OrderViewService {
       order: orders, tariff: { id: tariffs.id, name: tariffs.name, carClass: tariffs.carClass,
         freeWaitMin: tariffs.freeWaitMin, waitPerMin: tariffs.waitPerMin },
       client: { id: users.id, name: users.name, phone: users.phone, rating: users.rating },
-      driver: { id: drivers.id, lat: drivers.lastLat, lng: drivers.lastLng },
+      driver: { id: drivers.id, lat: drivers.lastLat, lng: drivers.lastLng, callsign: drivers.callsign },
       driverUser: { name: driverUser.name, phone: driverUser.phone, rating: driverUser.rating },
       car: { brand: cars.brand, model: cars.model, color: cars.color, plate: cars.plate },
     })

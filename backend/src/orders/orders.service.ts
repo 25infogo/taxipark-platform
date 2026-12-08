@@ -54,7 +54,8 @@ export class OrdersService {
       const diffMin = (scheduledAt.getTime() - Date.now()) / 60000;
       if (diffMin < 30) throw new BadRequestException('Предзаказ — не ранее чем через 30 минут');
       if (diffMin > 7 * 24 * 60) throw new BadRequestException('Предзаказ — не позднее чем через 7 дней');
-    } else {
+    } else if (!createdById) {
+      // клиент в приложении — один активный заказ; оператор может отправить по тому же номеру ещё машину
       const [{ n }] = await this.db.select({ n: count() }).from(orders)
         .where(and(eq(orders.clientId, clientId), inArray(orders.status, [...ACTIVE])));
       if (n > 0) throw new ConflictException('У вас уже есть активный заказ');
