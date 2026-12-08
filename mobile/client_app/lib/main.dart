@@ -13,6 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Lang.load();
   await UpdateService.initHeaders();
+  await ServerConfig.load(); // адрес, выбранный в телефоне, важнее адреса из сборки
   final session = Session('CLIENT');
   await session.load();
   final api = Api(session);
@@ -38,7 +39,7 @@ class ClientApp extends StatelessWidget {
     final session = context.watch<Session>();
     context.watch<Lang>(); // перестроить интерфейс при смене языка
     return MaterialApp(
-      title: 'TaxiPark',
+      title: 'SuperTaxi',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: Locale(Lang.code),

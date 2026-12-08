@@ -1,20 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Экран SuperTaxi SMS-шлюза: состояние, счётчики за сегодня, телефон и SIM, проверка настроек, журнал SMS. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFFFFF">
+    android:id="@+id/scroll"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/bg" android:fillViewport="true">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:padding="24dp">
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="TaxiPark SMS-шлюз" android:textSize="26sp" android:textStyle="bold" android:textColor="#21201F" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp"
-            android:text="Этот телефон отправляет SMS с кодами входа и уведомления клиентам по командам сервера." android:textColor="#8C8C8C" />
-        <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginTop="24dp" android:textSize="22sp" android:textStyle="bold" />
-        <TextView android:id="@+id/details" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:textSize="15sp" android:textColor="#21201F" android:lineSpacingExtra="3dp" />
-        <Button android:id="@+id/toggle" style="@style/Btn.Primary" android:layout_marginTop="20dp" />
-        <Button android:id="@+id/scan" style="@style/Btn" android:text="Сканировать QR-код" />
-        <Button android:id="@+id/manual" style="@style/Btn" android:text="Ввести адрес и токен вручную" />
-        <Button android:id="@+id/battery" style="@style/Btn" android:text="Отключить экономию батареи" />
-        <Button android:id="@+id/forget" style="@style/Btn" android:text="Отключить от сервера" android:textColor="#E5402F" />
+        android:orientation="vertical" android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingTop="20dp" android:paddingBottom="28dp">
+
+        <!-- шапка: логотип -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <ImageView android:layout_width="44dp" android:layout_height="44dp" android:src="@drawable/ic_gateway" android:contentDescription="@null" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:orientation="vertical">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SUPERTAXI"
+                    android:textColor="@color/text" android:textSize="22sp" android:textStyle="bold|italic" android:letterSpacing="0.02" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                    android:background="@drawable/bg_pill" android:paddingStart="6dp" android:paddingEnd="6dp" android:paddingTop="1dp" android:paddingBottom="1dp"
+                    android:text="SMS-ШЛЮЗ" android:textColor="@color/ink" android:textSize="11sp" android:textStyle="bold" />
+            </LinearLayout>
+            <TextView android:id="@+id/version" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/muted" android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- состояние -->
+        <LinearLayout android:id="@+id/statusCard" style="@style/Card" android:layout_marginTop="18dp">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                <View android:id="@+id/statusDot" android:layout_width="14dp" android:layout_height="14dp" android:background="@drawable/dot" />
+                <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp"
+                    android:textColor="@color/text" android:textSize="20sp" android:textStyle="bold" />
+            </LinearLayout>
+            <TextView android:id="@+id/statusSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:textColor="@color/muted" android:textSize="13sp" android:lineSpacingExtra="2dp" />
+            <TextView android:id="@+id/lastError" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:textColor="@color/danger" android:textSize="13sp" android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- счётчики за сегодня: 2 × 2 -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="horizontal">
+            <LinearLayout style="@style/Stat"><TextView android:id="@+id/statSent" style="@style/StatValue" /><TextView style="@style/StatLabel" android:text="отправлено сегодня" /></LinearLayout>
+            <Space android:layout_width="8dp" android:layout_height="1dp" />
+            <LinearLayout style="@style/Stat"><TextView android:id="@+id/statDelivered" style="@style/StatValue" /><TextView style="@style/StatLabel" android:text="доставлено" /></LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
+            <LinearLayout style="@style/Stat"><TextView android:id="@+id/statFailed" style="@style/StatValue" /><TextView style="@style/StatLabel" android:text="ошибок" /></LinearLayout>
+            <Space android:layout_width="8dp" android:layout_height="1dp" />
+            <LinearLayout style="@style/Stat"><TextView android:id="@+id/statQueue" style="@style/StatValue" /><TextView style="@style/StatLabel" android:text="в очереди" /></LinearLayout>
+        </LinearLayout>
+
+        <Button android:id="@+id/toggle" style="@style/Btn.Primary" />
+
+        <!-- телефон и SIM -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="Телефон" />
+            <TextView android:id="@+id/phone" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="@color/text" android:textSize="14sp" android:lineSpacingExtra="4dp" />
+        </LinearLayout>
+
+        <!-- проверка настроек -->
+        <LinearLayout android:id="@+id/checks" style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="Настройка телефона" />
+        </LinearLayout>
+
+        <!-- журнал -->
+        <LinearLayout android:id="@+id/journal" style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="Последние SMS" />
+        </LinearLayout>
+
+        <Button android:id="@+id/test" style="@style/Btn" android:text="Проверить отправку SMS" />
+        <Button android:id="@+id/scan" style="@style/Btn" android:text="Подключить: сканировать QR-код" />
+        <Button android:id="@+id/manual" style="@style/Btn" android:text="Подключить вручную: адрес и токен" />
+        <Button android:id="@+id/forget" style="@style/Btn" android:text="Отключить от сервера" android:textColor="@color/danger" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center"
+            android:text="GREEN IT SERVES · SuperTaxi QOROVULBOZOR" android:textColor="@color/muted" android:textSize="11sp" />
     </LinearLayout>
 </ScrollView>

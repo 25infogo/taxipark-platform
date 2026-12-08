@@ -12,7 +12,9 @@ import 'i18n.dart';
 class ApiException implements Exception {
   final int? status;
   final String message;
-  ApiException(this.status, this.message);
+  /// Тело ответа сервера с ошибкой — например, code и action у отказа в выходе на линию.
+  final Map<String, dynamic>? data;
+  ApiException(this.status, this.message, [this.data]);
   @override
   String toString() => message;
 }
@@ -111,18 +113,21 @@ class Api {
     }();
   }
 
+  /// Адрес сервера сменился в настройках — дальнейшие запросы идут на новый адрес.
+  void rebase() => dio.options.baseUrl = '${AppConfig.apiUrl}/api';
+
   Future<dynamic> _wrap(Future<Response> f) async {
     try {
       return (await f).data;
     } on DioException catch (e) {
       final data = e.response?.data;
-      var msg = t('Нет соединения с сервером');
+      var msg = '${t('Нет соединения с сервером')} (${AppConfig.apiUrl})';
       if (data is Map && data['message'] != null) {
         msg = data['message'] is List ? (data['message'] as List).join('\n') : data['message'].toString();
       } else if (e.response != null) {
         msg = t('Ошибка сервера ({p0})', {'p0': e.response!.statusCode});
       }
-      throw ApiException(e.response?.statusCode, msg);
+      throw ApiException(e.response?.statusCode, msg, data is Map ? Map<String, dynamic>.from(data) : null);
     }
   }
 
@@ -189,7 +194,9 @@ class Realtime {
   static const _events = [
     'order:update', 'offer:new', 'offer:cancelled', 'driver:location', 'chat:message', 'driver:status',
     'air:changed', 'dispatch:mode', 'support:message', 'broadcast', 'balance:update', 'withdrawal:update',
-    'documents:update', 'bonus:update', 'app:update',
+    'documents:update', 'bonus:update', 'app:update', 'radio:message',
+    // приложение оператора: сигнал «нет машины» и его снятие
+    'order:alert', 'order:alert:closed',
     // межгород и линии
     'route:booking', 'request:new', 'request:taken', 'booking:update',
   ];

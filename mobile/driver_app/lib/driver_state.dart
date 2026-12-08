@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'dart:convert';
@@ -27,6 +29,8 @@ class DriverState extends ChangeNotifier {
   Map<String, dynamic>? stats;
   /// Лицензия на такси: status, number, expiresAt, daysLeft, comment, blockReason (почему нельзя на линию).
   Map<String, dynamic>? license;
+  /// Что мешает выйти на линию: { canGoOnline, blockers: [{code, message, action}], docs }.
+  Map<String, dynamic>? admission;
   String? notice; // разовое уведомление для экрана (заказ отменён и т. п.)
 
   // ---- v2
@@ -60,7 +64,7 @@ class DriverState extends ChangeNotifier {
       online = driver!['online'] == true;
       rt.connect();
       _listen();
-      await Future.wait([refreshOrder(), refreshStats(), refreshLicense()]);
+      await Future.wait([refreshOrder(), refreshStats(), refreshLicense(), refreshAdmission(), loadRadioPrefs()]);
       final o = await api.get('/driver/offer');
       if (o != null) offer = Offer.fromJson(Map<String, dynamic>.from(o));
       if (online) await _startTracking();
@@ -108,7 +112,8 @@ class DriverState extends ChangeNotifier {
   Future<void> refreshAir() async {
     try {
       final r = await api.get('/driver/air');
-      airMode = r['mode'] ?? airMode;
+      // «Всем сразу» (ALL) для водителя — как авто: предложения приходят сами, эфира нет
+      airMode = r['mode'] == 'ALL' ? 'AUTO' : (r['mode'] ?? airMode);
       air = ((r['orders'] as List?) ?? []).map((e) => AirOrder.fromJson(Map<String, dynamic>.from(e))).toList();
       notifyListeners();
     } catch (_) {}
@@ -189,6 +194,7 @@ class DriverState extends ChangeNotifier {
         _speakOffer(offer!);
         notifyListeners();
       }))
+      ..add(rt.on('radio:message').listen((d) => _onRadio(Map<String, dynamic>.from(d))))
       ..add(rt.on('air:changed').listen((_) => refreshAir()))
       ..add(rt.on('dispatch:mode').listen((_) => refreshAir()))
       ..add(rt.on('balance:update').listen((_) => refreshStats()))
@@ -196,10 +202,11 @@ class DriverState extends ChangeNotifier {
         notice = '${t('Выплата')} №${d['number']}: ${_wdStatus(d['status'])}';
         refreshStats();
       }))
-      ..add(rt.on('documents:update').listen((_) async { me = await api.me(); notifyListeners(); }))
+      ..add(rt.on('documents:update').listen((_) async { me = await api.me(); await refreshAdmission(); }))
       ..add(rt.on('license:update').listen((d) async {
         notice = d['message'];
         await refreshLicense();
+        refreshAdmission();
         // при отказе или окончании срока сервер снимает с линии — синхронизируем состояние
         if (d['status'] != 'APPROVED' && d['status'] != 'PENDING' && online) {
           me = await api.me();
@@ -270,6 +277,16 @@ class DriverState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshAdmission() async {
+    try {
+      admission = Map<String, dynamic>.from(await api.get('/driver/admission'));
+      notifyListeners();
+    } catch (_) {/* старый сервер или нет связи — подсказки не будет */}
+  }
+
+  List<Map<String, dynamic>> get blockers =>
+      [for (final b in ((admission?['blockers'] as List?) ?? const [])) Map<String, dynamic>.from(b)];
+
   Future<void> refreshLicense() async {
     try {
       license = Map<String, dynamic>.from(await api.get('/driver/taxi-license'));
@@ -324,6 +341,7 @@ class DriverState extends ChangeNotifier {
       await api.post('/driver/online');
     } catch (_) {
       refreshLicense(); // если причина в лицензии — на главном экране появится подсказка
+      refreshAdmission();
       rethrow;
     }
     online = true;
@@ -335,6 +353,7 @@ class DriverState extends ChangeNotifier {
   Future<void> goOffline() async {
     await api.post('/driver/offline');
     online = false;
+    if (stats != null) stats = {...stats!, 'breakSince': null};
     offer = null;
     await _stopTracking();
     notifyListeners();
@@ -350,7 +369,7 @@ class DriverState extends ChangeNotifier {
             // foreground service: Android не остановит передачу координат в фоне
             foregroundNotificationConfig: ForegroundNotificationConfig(
               notificationTitle: t('Вы на линии'),
-              notificationText: t('TaxiPark передаёт геопозицию для получения заказов'),
+              notificationText: t('SuperTaxi передаёт геопозицию для получения заказов'),
               enableWakeLock: true,
               setOngoing: true,
             ),
@@ -377,9 +396,86 @@ class DriverState extends ChangeNotifier {
     _heartbeat?.cancel();
   }
 
+  // заряд телефона: оператор видит его в панели (водитель с 5% скоро пропадёт со связи); опрос не чаще раза в минуту
+  final _battery = Battery();
+  int? _batteryLevel;
+  DateTime _batteryAt = DateTime(2000);
+  void _refreshBattery() {
+    if (DateTime.now().difference(_batteryAt).inSeconds < 60) return;
+    _batteryAt = DateTime.now();
+    _battery.batteryLevel.then((v) => _batteryLevel = v).catchError((_) => -1);
+  }
+
+  /// Перерыв: водитель остаётся на линии, но предложения и эфир не приходят.
+  int? get breakSince => stats?['breakSince'] as int?;
+  bool get onBreak => breakSince != null;
+  Future<void> setBreak(bool on) async {
+    final r = Map<String, dynamic>.from(await api.post('/driver/break', {'on': on}));
+    stats = {...?stats, 'breakSince': r['breakSince']};
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- «Рация» (003-driver-radio)
+  int radioUnread = 0;
+  bool radioAuto = true; // проигрывать входящие сразу
+  String? radioPlaying;
+  final List<Map<String, dynamic>> radioIncoming = []; // пришло за сеанс — экран рации добавляет в ленту
+  AudioPlayer? _radioPlayer;
+
+  String radioAudioUrl(String id) => '${AppConfig.apiUrl}/api/radio/messages/$id/audio?token=${session.accessToken}';
+
+  Future<void> loadRadioPrefs() async {
+    radioAuto = (await SharedPreferences.getInstance()).getBool('radio_auto') ?? true;
+  }
+
+  Future<void> setRadioAuto(bool v) async {
+    radioAuto = v;
+    notifyListeners();
+    (await SharedPreferences.getInstance()).setBool('radio_auto', v);
+  }
+
+  Future<void> playRadio(String id) async {
+    final p = _radioPlayer ??= (AudioPlayer()..onPlayerComplete.listen((_) { radioPlaying = null; notifyListeners(); }));
+    radioPlaying = id;
+    notifyListeners();
+    try {
+      await p.stop();
+      await p.play(UrlSource(radioAudioUrl(id)));
+    } catch (_) {
+      radioPlaying = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopRadio() async {
+    await _radioPlayer?.stop();
+    radioPlaying = null;
+    notifyListeners();
+  }
+
+  void _onRadio(Map<String, dynamic> m) {
+    radioIncoming.add(m);
+    if (m['fromUserId'] == me?['id']) { notifyListeners(); return; } // своё сообщение
+    radioUnread++;
+    final who = m['fromStaff'] == true ? t('Диспетчер') : '${m['fromCallsign'] ?? ''} ${m['fromName'] ?? ''}'.trim();
+    notice = t('Рация: {p0} · {p1} с', {'p0': who, 'p1': ((m['durationMs'] ?? 0) / 1000).round()});
+    // звук предложения заказа важнее: во время предложения не проигрываем
+    if (radioAuto && offer == null) playRadio(m['id']);
+    notifyListeners();
+  }
+
+  /// Отправка голосового: channel ALL (если разрешено парком) или DRIVER — диспетчеру.
+  Future<Map<String, dynamic>> sendRadio(String channel, String filePath, int durationMs) async =>
+      Map<String, dynamic>.from(await api.multipart('/radio/messages', {'channel': channel, 'durationMs': '$durationMs'}, filePath: filePath));
+
+  Future<List<Map<String, dynamic>>> radioHistory(String channel) async =>
+      [for (final x in (await api.get('/radio/messages', {'channel': channel}) as List)) Map<String, dynamic>.from(x)];
+
   void _sendPosition(Position p, {bool force = false}) {
     position = p;
-    final body = {'lat': p.latitude, 'lng': p.longitude, 'heading': p.heading, 'speed': p.speed, 'accuracy': p.accuracy};
+    _refreshBattery();
+    final body = {'lat': p.latitude, 'lng': p.longitude, 'heading': p.heading, 'speed': p.speed, 'accuracy': p.accuracy,
+      if (_batteryLevel != null && _batteryLevel! >= 0) 'battery': _batteryLevel};
     if (rt.isConnected) {
       rt.emit('driver:location', body);
     } else if (force || DateTime.now().difference(_lastRestPing).inSeconds >= 5) {

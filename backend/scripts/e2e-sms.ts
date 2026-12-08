@@ -7,7 +7,7 @@ import { Client } from 'pg';
 import 'dotenv/config';
 
 const API = process.env.API_URL ?? 'http://localhost:3000';
-const TOKEN = '7712345678:AAFtestTokenForTaxiParkBotVerification01';
+const TOKEN = '7712345678:AAFtestTokenForSuperTaxiBotVerification01';
 let failures = 0, passed = 0;
 const ok = (c: any, m: string) => { console.log(`${c ? '  ✓' : '  ✗'} ${m}`); c ? passed++ : failures++; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,7 +30,7 @@ const mock = http.createServer((req, res) => {
     let body: any = {};
     try { body = JSON.parse(data || '{}'); } catch { /* multipart */ }
     calls.push({ method: m[2], body });
-    if (m[2] === 'getMe') return send({ ok: true, result: { id: 7712345678, is_bot: true, first_name: 'TaxiPark', username: 'taxipark_test_bot' } });
+    if (m[2] === 'getMe') return send({ ok: true, result: { id: 7712345678, is_bot: true, first_name: 'SuperTaxi', username: 'taxipark_test_bot' } });
     if (m[2] === 'getWebhookInfo') return send({ ok: true, result: { url: '', pending_update_count: 0 } });
     return send({ ok: true, result: m[2] === 'sendMessage' ? { message_id: calls.length } : true });
   });
@@ -46,7 +46,7 @@ async function call(method: string, path: string, body?: any, token?: string, he
 }
 const status = async (p: Promise<any>) => { try { await p; return 200; } catch (e: any) { return e.status; } };
 
-/** Имитация приложения «TaxiPark SMS-шлюз» по сокету. mode: 'ok' — отправляет, 'fail' — ошибка SIM, 'silent' — молчит. */
+/** Имитация приложения «SuperTaxi SMS-шлюз» по сокету. mode: 'ok' — отправляет, 'fail' — ошибка SIM, 'silent' — молчит. */
 function socketPhone(token: string, mode: { v: 'ok' | 'fail' | 'silent' }) {
   const got: any[] = [];
   const s: Socket = io(API, { auth: { gatewayToken: token }, transports: ['websocket'] });
@@ -93,7 +93,7 @@ async function main() {
   ok(otp.sent && !otp.devCode, 'код не возвращается в ответе API (реальная отправка)');
   const sms = await until(() => p1.got.find((x) => x.phone === phone));
   const code = sms.text.match(/\d{4}/)?.[0];
-  ok(code && /TaxiPark/.test(sms.text), 'телефон-шлюз мгновенно получил SMS с кодом по сокету');
+  ok(code && /SuperTaxi/.test(sms.text), 'телефон-шлюз мгновенно получил SMS с кодом по сокету');
   const login = await call('POST', '/auth/otp/verify', { phone, code, app: 'CLIENT' });
   ok(login.accessToken, 'клиент вошёл по коду, пришедшему через свой шлюз');
   await sleep(300);
@@ -157,7 +157,7 @@ async function main() {
   const dsms = await until(() => p1b.got.find((x) => x.phone === dp));
   let D = await call('POST', '/auth/otp/verify', { phone: dp, code: dsms.text.match(/\d{4}/)[0], app: 'DRIVER' });
   D = await call('POST', '/driver/register', { name: 'Отабек Юсупов', licenseNumber: `AS${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 S ${rnd(3)} SM`, year: 2022 } }, D.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 S ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, D.accessToken);
   const did = (await call('GET', '/me', undefined, D.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${did}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   await call('POST', `/admin/drivers/${did}/balance`, { amount: 50000, type: 'TOPUP', comment: 'тест' }, A);
@@ -218,7 +218,7 @@ async function main() {
 
   // водитель регистрируется — бот привязывается автоматически, баланс доступен сразу
   const reg = await call('POST', '/driver/register', { name: 'Телеграм Водитель', licenseNumber: `AT${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 T ${rnd(3)} TG`, year: 2021 } }, c1.accessToken);
+    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 T ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 } }, c1.accessToken);
   const tid = (await call('GET', '/me', undefined, reg.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${tid}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   await call('POST', `/admin/drivers/${tid}/balance`, { amount: 120000, type: 'TOPUP', comment: 'тест' }, A);

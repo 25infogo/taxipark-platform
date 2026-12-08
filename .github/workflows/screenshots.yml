@@ -1,0 +1,37 @@
+# Скриншоты экранов приложений клиента и водителя (виджет-тесты с настоящими шрифтами).
+# Результат — артефакт «screenshots» в запуске workflow: PNG телефонного размера 390×844 @3x.
+name: Screenshots
+on:
+  workflow_dispatch:
+  push:
+    branches: ['001-core-city-taxi']
+    paths: ['mobile/**', '.github/workflows/screenshots.yml']
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [driver_app, client_app, operator_app]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - name: Скриншоты
+        working-directory: mobile/${{ matrix.app }}
+        run: |
+          export FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+          flutter pub get
+          flutter precache --no-android --no-ios >/dev/null 2>&1 || true
+          ls "$FLUTTER_ROOT/bin/cache/artifacts/material_fonts" | head -30 || true
+          flutter test --update-goldens test/screenshots_test.dart 2>&1 | tee test-log.txt || true
+          # PNG в лог (base64) — так скриншоты можно получить из лога запуска без доступа к артефактам
+          for f in test/goldens/*.png; do echo "PNG-BEGIN $(basename "$f")"; base64 -w 100 "$f"; echo "PNG-END"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.app }}
+          path: |
+            mobile/${{ matrix.app }}/test/goldens/*.png
+            mobile/${{ matrix.app }}/test-log.txt

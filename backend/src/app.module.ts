@@ -1,3 +1,4 @@
+import { RadioModule } from './radio/radio.module';
 import { RoutesModule } from './routes/routes.module';
 import { MapsModule } from './maps/maps.module';
 import { Module } from '@nestjs/common';
@@ -13,11 +14,12 @@ import { AdminModule } from './admin/admin.module';
 import { ServiceModule } from './service/service.module';
 import { AppsModule } from './system/apps.module';
 import { SystemModule } from './system/system.module';
+import { AuditModule } from './audit/audit.module';
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(), InfraModule, NotificationsModule, AuthModule, BillingModule, CoreModule,
-    OrdersModule, FinanceModule, AdminModule, ServiceModule, AppsModule, SystemModule, MapsModule, RoutesModule,
+    ScheduleModule.forRoot(), InfraModule, AuditModule, NotificationsModule, AuthModule, BillingModule, CoreModule,
+    OrdersModule, FinanceModule, AdminModule, ServiceModule, AppsModule, SystemModule, MapsModule, RoutesModule, RadioModule,
   ],
 })
 export class AppModule {}

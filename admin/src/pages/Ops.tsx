@@ -58,13 +58,17 @@ export function Payouts() {
           <thead><tr><th>Дата</th><th>Назначение</th><th>Провайдер</th><th>Сумма</th><th>Статус</th></tr></thead>
           <tbody>{(pays ?? []).map((p) => (
             <tr key={p.id}><td>{fmt.dt(p.createdAt)}</td><td>{p.orderId ? 'Оплата заказа' : 'Пополнение водителя'}</td>
-              <td>{p.provider}</td><td>{fmt.sum(p.amount)}</td><td className={p.status === 'PAID' ? 'pos' : p.status === 'FAILED' ? 'neg' : ''}>{p.status}</td></tr>
+              <td>{PROVIDER_RU[p.provider] ?? p.provider}</td><td>{fmt.sum(p.amount)}</td>
+              <td className={p.status === 'PAID' ? 'pos' : p.status === 'FAILED' ? 'neg' : ''}>{PAYMENT_RU[p.status] ?? p.status}</td></tr>
           ))}</tbody>
         </table>
       </Card>
     </>
   );
 }
+
+const PROVIDER_RU: Record<string, string> = { CLICK: 'Click', PAYME: 'Payme', CARD: 'Привязанная карта', PAYME_CARD: 'Привязанная карта (Payme)' };
+const PAYMENT_RU: Record<string, string> = { PENDING: 'ожидает', PAID: 'оплачено', FAILED: 'ошибка', CANCELLED: 'отменён', REFUNDED: 'возврат' };
 
 const KIND: Record<string, string> = { COMPLAINT: 'Жалоба', QUESTION: 'Вопрос', LOST_ITEM: 'Забытая вещь', PAYMENT: 'Оплата', DRIVER_CHAT: 'Чат с водителем' };
 

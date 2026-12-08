@@ -33,6 +33,8 @@ export class RealtimeService {
   toOrder(orderId: string, event: string, data: unknown) { this.server?.to(`order:${orderId}`).emit(event, data); }
   toAdmins(event: string, data: unknown) { this.server?.to('admins').emit(event, data); }
   toAir(event: string, data: unknown) { this.server?.to('air').emit(event, data); }
+  /** Всем водителям, у которых открыто приложение (общий эфир «Рации»). */
+  toDrivers(event: string, data: unknown) { this.server?.to('drivers').emit(event, data); }
   /** Подписать все сокеты пользователя на комнату заказа (после назначения водителя). */
   joinOrder(userId: string, orderId: string) { this.server?.in(`user:${userId}`).socketsJoin(`order:${orderId}`); }
   leaveOrder(orderId: string) { this.server?.in(`order:${orderId}`).socketsLeave(`order:${orderId}`); }
@@ -40,7 +42,7 @@ export class RealtimeService {
 
 /** Интерфейс, который реализует сервис присутствия водителей (во избежание циклического импорта). */
 export abstract class LocationSink {
-  abstract updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number }): Promise<void>;
+  abstract updateLocation(driverId: string, p: { lat: number; lng: number; heading?: number; speed?: number; accuracy?: number; battery?: number }): Promise<void>;
   abstract seesAir(driverId: string): Promise<boolean>;
 }
 
@@ -70,6 +72,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
       socket.join(`user:${user.sub}`);
       if (user.role === 'DRIVER' && user.driverId) {
         socket.join(`driver:${user.driverId}`);
+        socket.join('drivers'); // общий эфир «Рации»
         if (await this.sink.seesAir(user.driverId)) socket.join('air');
       }
       if (user.role === 'ADMIN' || user.role === 'DISPATCHER') socket.join('admins');

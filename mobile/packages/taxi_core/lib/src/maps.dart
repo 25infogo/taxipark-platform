@@ -5,15 +5,19 @@
 //
 // Яндекс: карта, поиск, маршруты — напрямую через MapKit (ключ в MainApplication.kt / AppDelegate.swift).
 // Google: карта — Maps SDK (ключ GOOGLE_MAPS_ANDROID_KEY / GOOGLE_MAPS_IOS_KEY при сборке), а поиск адресов,
-// геокодер и маршруты — через сервер TaxiPark (серверный ключ не хранится в приложении, расход учитывается).
+// геокодер и маршруты — через сервер SuperTaxi (серверный ключ не хранится в приложении, расход учитывается).
 // Приложение переключается на Google, только если собрано с --dart-define=GOOGLE_MAPS=1 (в сборке есть ключ SDK);
 // иначе остаётся на Яндексе даже при включённом Google в панели.
-// OpenStreetMap: карта — плитки OSM (flutter_map), адреса и маршруты — через сервер TaxiPark (Nominatim/OSRM). Ключи не нужны.
+// OpenStreetMap (по умолчанию, SuperTaxi — Принцип I): карта — свои векторные плитки Protomaps (flutter_map +
+// flutter_map_vector_tiles, стиль MapLibre по языку и ночному режиму), адреса и маршруты — через сервер
+// (свои Nominatim/OSRM). Ключи не нужны, платы за запросы нет.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' as o;
+import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart' as vt;
 import 'package:google_maps_flutter/google_maps_flutter.dart' as g;
 import 'package:latlong2/latlong.dart' as ll;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,24 +25,46 @@ import 'package:yandex_mapkit/yandex_mapkit.dart' as y;
 
 import 'api.dart';
 import 'config.dart';
+import 'i18n.dart';
 import 'models.dart';
 
 enum MapProviderKind { yandex, google, osm }
 
 /// Какие карты использовать. Загружается до runApp: MapProviderConfig.load(api).
 class MapProviderConfig {
-  static MapProviderKind current = MapProviderKind.yandex;
+  static MapProviderKind current = MapProviderKind.osm;
+  /// Стили своих векторных плиток: {light: {ru, uz}, dark: {ru, uz}} из /maps/config.
+  static Map<String, dynamic>? styleUrls;
+  /// Временная растровая подложка, пока свои карты не установлены на сервере ('' — без подложки).
+  static String fallbackTilesUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+  /// Стиль карты по ночному режиму и языку интерфейса (английский — русские подписи).
+  static String? styleUrl({required bool dark}) {
+    final byLang = styleUrls?[dark ? 'dark' : 'light'] as Map<String, dynamic>?;
+    return (byLang?[Lang.code == 'uz' ? 'uz' : 'ru']) as String?;
+  }
   static const googleBuilt = bool.fromEnvironment('GOOGLE_MAPS');
   static bool get isGoogle => current == MapProviderKind.google;
   static bool get isOsm => current == MapProviderKind.osm;
 
   static Future<void> load(Api api) async {
     final prefs = await SharedPreferences.getInstance();
-    var name = prefs.getString('map_provider') ?? 'yandex';
+    var name = prefs.getString('map_provider') ?? 'osm';
+    final cachedStyles = prefs.getString('map_styles');
+    if (cachedStyles != null) styleUrls = jsonDecode(cachedStyles) as Map<String, dynamic>;
+    fallbackTilesUrl = prefs.getString('map_fallback') ?? fallbackTilesUrl;
     try {
       final r = await api.get('/maps/config').timeout(const Duration(seconds: 4));
-      name = r['provider'] ?? 'yandex';
+      name = r['provider'] ?? 'osm';
       await prefs.setString('map_provider', name);
+      if (r['fallbackTilesUrl'] is String) {
+        fallbackTilesUrl = r['fallbackTilesUrl'] as String;
+        await prefs.setString('map_fallback', fallbackTilesUrl);
+      }
+      if (r['styleUrls'] is Map) {
+        styleUrls = Map<String, dynamic>.from(r['styleUrls'] as Map);
+        await prefs.setString('map_styles', jsonEncode(styleUrls));
+      }
     } catch (_) {/* нет сети — последний известный выбор */}
     current = name == 'osm'
         ? MapProviderKind.osm
@@ -58,7 +84,55 @@ class RouteInfo {
   final List<MapPoint> points;
   final int distanceM;
   final int durationS;
-  const RouteInfo(this.points, this.distanceM, this.durationS);
+  /// Манёвры для водителя (только OSM и только по запросу steps: true).
+  final List<RouteStep> steps;
+  const RouteInfo(this.points, this.distanceM, this.durationS, [this.steps = const []]);
+}
+
+/// Манёвр OSRM: тип (turn, roundabout, arrive…), направление (left, right…), улица, длина участка.
+class RouteStep {
+  final String type;
+  final String? modifier;
+  final int? exit;
+  final String? name;
+  final int distanceM;
+  final MapPoint at;
+  const RouteStep(this.type, this.modifier, this.exit, this.name, this.distanceM, this.at);
+
+  factory RouteStep.fromJson(Map<String, dynamic> j) => RouteStep(
+        j['type'] as String? ?? 'continue',
+        j['modifier'] as String?,
+        (j['exit'] as num?)?.toInt(),
+        j['name'] as String?,
+        (j['distanceM'] as num?)?.round() ?? 0,
+        MapPoint((j['lat'] as num?)?.toDouble() ?? 0, (j['lng'] as num?)?.toDouble() ?? 0),
+      );
+
+  /// Подпись манёвра на языке интерфейса: «Направо на Мустакиллик», «Круговое движение, 2-й съезд».
+  String get label {
+    final dir = switch (modifier) {
+      'left' => t('Налево'), 'right' => t('Направо'),
+      'slight left' => t('Плавно налево'), 'slight right' => t('Плавно направо'),
+      'sharp left' => t('Резко налево'), 'sharp right' => t('Резко направо'),
+      'uturn' => t('Разворот'), _ => t('Прямо'),
+    };
+    final base = switch (type) {
+      'arrive' => t('Вы на месте'),
+      'roundabout' || 'rotary' => exit != null ? t('Круговое движение, {n}-й съезд', {'n': exit}) : t('Круговое движение'),
+      'depart' => t('Начните движение'),
+      _ => dir,
+    };
+    return name != null && name!.isNotEmpty && type != 'arrive' ? '$base — $name' : base;
+  }
+
+  IconData get icon => switch (modifier) {
+        'left' || 'sharp left' => Icons.turn_left,
+        'right' || 'sharp right' => Icons.turn_right,
+        'slight left' => Icons.turn_slight_left,
+        'slight right' => Icons.turn_slight_right,
+        'uturn' => Icons.u_turn_left,
+        _ => type == 'roundabout' || type == 'rotary' ? Icons.roundabout_left : type == 'arrive' ? Icons.flag : Icons.straight,
+      };
 }
 
 class AddressSuggestion {
@@ -171,8 +245,14 @@ class TaxiMap extends StatelessWidget {
   final bool nightMode;
   const TaxiMap({super.key, required this.items, required this.onCreated, this.onCameraChanged, this.nightMode = false});
 
+  /// Только для тестов-скриншотов: подменяет карту статичным фоном (в тестах нет сети и платформенных видов).
+  @visibleForTesting
+  static Widget Function(bool nightMode)? debugBackground;
+
   @override
-  Widget build(BuildContext context) => MapProviderConfig.isOsm
+  Widget build(BuildContext context) => debugBackground != null
+      ? debugBackground!(nightMode)
+      : MapProviderConfig.isOsm
       ? _OsmTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
       : MapProviderConfig.isGoogle
           ? _GoogleTaxiMap(items: items, onCreated: onCreated, onCameraChanged: onCameraChanged, nightMode: nightMode)
@@ -245,6 +325,51 @@ class _OsmTaxiMap extends StatefulWidget {
 
 class _OsmTaxiMapState extends State<_OsmTaxiMap> {
   final _c = o.MapController();
+  vt.Style? _style;
+  String? _styleUrl;
+  bool _fallback = false; // своих карт на сервере нет — временная растровая подложка
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStyle();
+  }
+
+  @override
+  void didUpdateWidget(covariant _OsmTaxiMap old) {
+    super.didUpdateWidget(old);
+    if (old.nightMode != widget.nightMode) _loadStyle();
+  }
+
+  /// Стиль своих векторных плиток (светлый/тёмный, подписи RU/UZ). Пока он грузится, карта пустая, но
+  /// маркеры и маршрут уже видны; публичные плитки OSM не используются (правила OSMF и Принцип I).
+  Future<void> _loadStyle() async {
+    final url = MapProviderConfig.styleUrl(dark: widget.nightMode);
+    if (url == null) {
+      // вызывается и из initState — поэтому состояние меняем после кадра
+      if (!_fallback) WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) setState(() => _fallback = true); });
+      return;
+    }
+    if (url == _styleUrl) return;
+    _styleUrl = url;
+    try {
+      final style = await vt.StyleReader(uri: url).read();
+      if (!mounted || _styleUrl != url) return style.dispose();
+      final old = _style;
+      setState(() { _style = style; _fallback = false; });
+      old?.dispose();
+    } catch (e) {
+      debugPrint('Стиль карты не загрузился: $e');
+      _styleUrl = null; // повторная попытка при следующем изменении
+      if (mounted) setState(() => _fallback = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _style?.dispose();
+    super.dispose();
+  }
 
   static bool _byUser(o.MapEvent e) =>
       e.source != o.MapEventSource.mapController && e.source != o.MapEventSource.fitCamera && e.source != o.MapEventSource.nonRotatedSizeChange;
@@ -289,12 +414,21 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
         onMapEvent: _onEvent,
       ),
       children: [
-        o.TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'uz.taxipark.app', // политика OSM: запросы плиток подписываются приложением
-          maxZoom: 19,
-          tileBuilder: widget.nightMode ? o.darkModeTileBuilder : null,
-        ),
+        if (_style == null && _fallback && MapProviderConfig.fallbackTilesUrl.isNotEmpty)
+          o.TileLayer(
+            urlTemplate: MapProviderConfig.fallbackTilesUrl,
+            userAgentPackageName: 'uz.taxipark.supertaxi',
+            maxZoom: 19,
+            tileBuilder: widget.nightMode ? o.darkModeTileBuilder : null,
+          ),
+        if (_style != null)
+          vt.VectorTileLayer(
+            theme: _style!.theme,
+            tileProviders: _style!.providers,
+            rasterSources: _style!.rasterSources,
+            sprites: _style!.sprites,
+            glyphs: _style!.glyphs,
+          ),
         if (lines.isNotEmpty)
           o.PolylineLayer(polylines: [
             for (final l in lines)
@@ -304,7 +438,7 @@ class _OsmTaxiMapState extends State<_OsmTaxiMap> {
               ),
           ]),
         o.MarkerLayer(markers: marks),
-        const o.SimpleAttributionWidget(source: Text('OpenStreetMap')),
+        o.SimpleAttributionWidget(source: Text(_style == null && _fallback ? '© OpenStreetMap' : 'Protomaps · © OpenStreetMap')),
       ],
     );
   }
@@ -520,16 +654,21 @@ class MapService {
   }
 
   /// Автомобильный маршрут: геометрия, длина, время.
-  static Future<RouteInfo?> drivingRoute(List<MapPoint> waypoints) async {
+  /// [steps] — пошаговые подсказки манёвров (только OSM; экран заказа водителя).
+  static Future<RouteInfo?> drivingRoute(List<MapPoint> waypoints, {bool steps = false}) async {
     if (waypoints.length < 2) return null;
     if (MapProviderConfig.isGoogle || MapProviderConfig.isOsm) {
       try {
-        final r = await api!.post(MapProviderConfig.isOsm ? '/geo/osm/route' : '/geo/route', {'points': waypoints.map((p) => {'lat': p.lat, 'lng': p.lng}).toList()});
+        final r = await api!.post(MapProviderConfig.isOsm ? '/geo/osm/route' : '/geo/route', {
+          'points': waypoints.map((p) => {'lat': p.lat, 'lng': p.lng}).toList(),
+          if (steps && MapProviderConfig.isOsm) 'steps': true,
+        });
         if (r == null) return null;
         return RouteInfo(
           (r['points'] as List).map((p) => MapPoint((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble())).toList(),
           (r['distanceM'] as num).round(),
           (r['durationS'] as num).round(),
+          [for (final st in (r['steps'] as List? ?? const [])) RouteStep.fromJson(Map<String, dynamic>.from(st as Map))],
         );
       } catch (_) {
         return null;

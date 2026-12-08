@@ -4,6 +4,9 @@
 //   AUTO   — система сама предлагает заказ лучшему водителю; водитель ожидает предложение.
 //   AIR    — заказ сразу попадает в «эфир»; водитель сам выбирает и берёт заказ.
 //   HYBRID — сначала предложения, а если заказ не разобран за airDelaySec — он появляется в эфире.
+//   ALL    — «Всем сразу»: предложение мгновенно приходит всем свободным водителям на линии
+//            (в радиусе broadcastRadiusM, 0 — без ограничения); заказ получает первый принявший,
+//            у остальных предложение снимается. Режим парка ALL важнее персонального режима водителя.
 //
 // Ранжирование кандидатов (меньше — лучше):
 //   score = расстояние × (1 − приоритет/100 × priorityWeight) × (1 + (5 − рейтинг) × 0.1) − бонус «избранный водитель»
@@ -22,7 +25,7 @@ import { RealtimeService } from './realtime';
 import { PresenceService } from './presence.service';
 import { OrderViewService } from './order-view.service';
 
-export type DriverMode = 'AUTO' | 'AIR' | 'HYBRID';
+export type DriverMode = 'AUTO' | 'AIR' | 'HYBRID' | 'ALL';
 
 interface Candidate { id: string; dist: number; score: number; chain: boolean }
 
@@ -70,7 +73,9 @@ export class DispatchService implements OnModuleInit {
   }
 
   async effectiveMode(driverMode: string | undefined | null, s?: Settings): Promise<DriverMode> {
-    return ((driverMode || (s ?? (await this.settings.get())).dispatchMode) as DriverMode);
+    const park = (s ?? (await this.settings.get())).dispatchMode;
+    if (park === 'ALL') return 'ALL';
+    return ((driverMode || park) as DriverMode);
   }
 
   async startSearch(orderId: string, excludeDriverId?: string) {
@@ -91,9 +96,9 @@ export class DispatchService implements OnModuleInit {
   }
 
   /** Подбор и ранжирование кандидатов на предложение. */
-  private async candidates(o: Order, carClass: string, radius: number, s: Settings, limit: number): Promise<Candidate[]> {
+  private async candidates(o: Order, carClass: string, radius: number, s: Settings, limit: number, count = 100): Promise<Candidate[]> {
     const near = (await this.redis.geosearch('drivers:geo', 'FROMLONLAT', o.fromLng, o.fromLat,
-      'BYRADIUS', radius, 'm', 'ASC', 'COUNT', 100, 'WITHDIST', 'WITHCOORD')) as [string, string, [string, string]][];
+      'BYRADIUS', radius, 'm', 'ASC', 'COUNT', count, 'WITHDIST', 'WITHCOORD')) as [string, string, [string, string]][];
     const tried = new Set(await this.redis.smembers(`order:${o.id}:tried`));
     const favs = new Set((await this.db.select({ d: favoriteDrivers.driverId }).from(favoriteDrivers)
       .where(eq(favoriteDrivers.userId, o.clientId))).map((r) => r.d));
@@ -102,6 +107,7 @@ export class DispatchService implements OnModuleInit {
       if (tried.has(driverId)) continue;
       const st = await this.redis.hgetall(`driver:state:${driverId}`);
       if (st.offer) continue;
+      if (st.break) continue; // водитель на перерыве
       if (!(st.classes ?? '').split(',').includes(carClass)) continue;
       if (Date.now() - Number(st.lastSeen ?? 0) > s.driverLocationStaleSec * 1000) continue;
       const mode = await this.effectiveMode(st.mode, s);
@@ -148,7 +154,13 @@ export class DispatchService implements OnModuleInit {
         this.rt.toAir('air:changed', { orderId, action: 'add' });
       }
 
-      if (elapsed > s.maxSearchSec) {
+      // FR-012: при включённой автоотмене поиск идёт до неё (сигнал оператору и отмену делает NoDriversWatch);
+      // после каждого круга maxSearchSec отказавшиеся водители снова получают предложение
+      if (elapsed > s.maxSearchSec && s.noDriversAutoCancelSec > 0) {
+        const cycle = String(Math.floor(elapsed / s.maxSearchSec));
+        if ((await this.redis.getset(`order:${orderId}:cycle`, cycle)) !== cycle) await this.redis.del(`order:${orderId}:tried`);
+        await this.redis.expire(`order:${orderId}:cycle`, 3600);
+      } else if (elapsed > s.maxSearchSec) {
         const pending = await this.db.select({ id: orderOffers.id }).from(orderOffers)
           .where(and(eq(orderOffers.orderId, orderId), eq(orderOffers.status, 'SENT')));
         if (pending.length) return this.schedule(orderId, 3000);
@@ -162,15 +174,20 @@ export class DispatchService implements OnModuleInit {
 
       const [{ active }] = await this.db.select({ active: sql<number>`count(*)::int` }).from(orderOffers)
         .where(and(eq(orderOffers.orderId, orderId), eq(orderOffers.status, 'SENT')));
-      if (active > 0) return this.schedule(orderId, 2000);
+      // «Всем сразу» не ждёт ответа уже отправленных — вышедшие на линию позже тоже получают предложение
+      if (active > 0 && s.dispatchMode !== 'ALL') return this.schedule(orderId, 2000);
 
       const [tariff] = await this.db.select().from(tariffs).where(eq(tariffs.id, o.tariffId));
+      const all = s.dispatchMode === 'ALL';
       const radiusIdx = Math.min(s.searchRadiiM.length - 1, Math.floor(elapsed / (s.maxSearchSec / s.searchRadiiM.length)));
-      const radius = s.searchRadiiM[radiusIdx];
+      // «Всем сразу»: без поэтапного радиуса и без ограничения числа водителей
+      const radius = all ? (s.broadcastRadiusM > 0 ? s.broadcastRadiusM : 500_000) : s.searchRadiiM[radiusIdx];
 
       // в режиме AIR для всего парка предложения получают только водители с персональным режимом AUTO/HYBRID
-      const candidates = await this.candidates(o, tariff.carClass, radius, s, s.driversPerRound);
-      if (!candidates.length) return this.schedule(orderId, 5000);
+      const candidates = all
+        ? await this.candidates(o, tariff.carClass, radius, s, 1000, 1000)
+        : await this.candidates(o, tariff.carClass, radius, s, s.driversPerRound);
+      if (!candidates.length) return this.schedule(orderId, s.dispatchMode === 'ALL' ? 2000 : 5000);
 
       const [client] = await this.db.select({ rating: users.rating }).from(users).where(eq(users.id, o.clientId));
       const expiresAt = new Date(Date.now() + s.offerTimeoutSec * 1000);
@@ -191,7 +208,7 @@ export class DispatchService implements OnModuleInit {
           { type: 'offer', orderId, offerId: offer.id, channel: 'offers' });
         setTimeout(() => this.expire(offer.id).catch((e) => this.log.error(e.stack)), s.offerTimeoutSec * 1000);
       }
-      this.schedule(orderId, (s.offerTimeoutSec + 1) * 1000);
+      this.schedule(orderId, s.dispatchMode === 'ALL' ? 3000 : (s.offerTimeoutSec + 1) * 1000);
     } finally {
       await release();
     }
@@ -203,9 +220,10 @@ export class DispatchService implements OnModuleInit {
   async airFor(driverId: string) {
     const st = await this.redis.hgetall(`driver:state:${driverId}`);
     if (!st.classes) return { mode: null, orders: [] };
+    if (st.break) return { mode: null, orders: [] };
     const s = await this.settings.get();
     const mode = await this.effectiveMode(st.mode, s);
-    if (mode === 'AUTO') return { mode, orders: [] };
+    if (mode === 'AUTO' || mode === 'ALL') return { mode, orders: [] };
     const pos = (await this.redis.geopos('drivers:geo', driverId))[0];
     if (!pos) return { mode, orders: [] };
     const [lng, lat] = pos.map(Number);

@@ -141,7 +141,8 @@ class _TripPanelState extends State<TripPanel> {
           Expanded(child: RouteLine(from: o.fromAddress, to: o.toAddress)),
           const SizedBox(width: 8),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(sum(o.estimatedPrice - o.discount), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            Text(sum((context.watch<ClientState>().priceNow ?? o.priceNow ?? o.estimatedPrice) - o.discount),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             Text(o.isCash ? t('наличными') : (o.paymentMethod == 'CARD' ? t('картой') : (o.paymentMethod == 'CLICK' ? 'Click' : 'Payme')),
                 style: const TextStyle(color: AppColors.muted, fontSize: 12)),
           ]),

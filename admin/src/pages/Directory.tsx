@@ -2,6 +2,8 @@
 import { useRef, useState } from 'react';
 import { api, auth, fmt, CLASS_LABEL } from '../api';
 import { BarChart, Card, Stat, useAsync, useToast } from '../ui';
+import { ClientCard } from './ClientCard';
+import { OrderModal } from './Orders';
 
 export function Dashboard() {
   const { data: d, reload } = useAsync(() => api('/admin/dashboard'), []);
@@ -80,34 +82,51 @@ export function Analytics() {
 export function Clients() {
   const toast = useToast();
   const [search, setSearch] = useState('');
-  const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search } }), [search]);
+  const [page, setPage] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const isAdmin = auth.role === 'ADMIN'; // блокировка — только администратор (сервер проверяет так же)
+  const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search, offset: page * 200 } }), [search, page]);
   const block = async (id: string, blocked: boolean) => {
-    try { await api(`/admin/clients/${id}`, { method: 'PATCH', body: { blocked } }); reload(); } catch (e) { toast.err(e); }
+    const reason = blocked ? prompt('Причина блокировки (обязательно)') : undefined;
+    if (blocked && reason === null) return;
+    try { await api(`/admin/clients/${id}`, { method: 'PATCH', body: { blocked, reason } }); reload(); } catch (e) { toast.err(e); }
   };
   const bonus = async (id: string) => {
     const v = prompt('Сколько бонусов начислить? (отрицательное число — списать)');
     if (!v) return;
+    const amount = Number(v.replace(/\s/g, ''));
+    if (!Number.isInteger(amount) || amount === 0) return toast.err(new Error('Введите целое число, например 5000 или -2000'));
     const comment = prompt('Комментарий (увидит клиент)') ?? undefined;
-    try { const r = await api(`/admin/clients/${id}/bonus`, { method: 'POST', body: { amount: Number(v), comment } }); toast.ok(`Баланс бонусов: ${r.balance}`); reload(); }
+    try { const r = await api(`/admin/clients/${id}/bonus`, { method: 'POST', body: { amount, comment } }); toast.ok(`Баланс бонусов: ${r.balance}`); reload(); }
     catch (e) { toast.err(e); }
   };
   return (
     <Card title="Клиенты">
       {toast.node}
-      <div className="filters"><input placeholder="Телефон или имя" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <div className="filters"><input placeholder="Телефон или имя" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} /></div>
       <table>
-        <thead><tr><th>Клиент</th><th>Заказов</th><th>Рейтинг</th><th>Бонусы</th><th>Регистрация</th><th /></tr></thead>
+        <thead><tr><th>Клиент</th><th>Заказов</th><th>Последний заказ</th><th>Рейтинг</th><th>Бонусы</th><th>Регистрация</th><th /></tr></thead>
         <tbody>{(data ?? []).map((c) => (
-          <tr key={c.id}>
-            <td>{c.name ?? '—'}<div className="muted">{c.phone}</div></td><td>{c.orders}</td><td>★ {c.rating}</td>
+          <tr key={c.id} className="clickable" onClick={() => setOpenId(c.id)} style={c.blocked ? { opacity: 0.65 } : undefined} title={c.blocked && c.blockReason ? `Причина блокировки: ${c.blockReason}` : 'Открыть карточку клиента'}>
+            <td>{c.name ?? '—'}{c.blocked && <span className="badge" style={{ background: '#dc2626', marginLeft: 8 }}>заблокирован</span>}<div className="muted">{c.phone}</div></td>
+            <td>{c.orders}</td><td>{c.lastOrderAt ? fmt.dt(c.lastOrderAt) : <span className="muted">—</span>}</td><td>★ {c.rating}</td>
             <td>{c.bonusBalance}</td><td>{fmt.dt(c.createdAt)}</td>
-            <td><div className="actions" style={{ marginTop: 0 }}>
+            <td><div className="actions" style={{ marginTop: 0 }} onClick={(e) => e.stopPropagation()}>
               <button className="secondary" onClick={() => bonus(c.id)}>Бонусы</button>
-              <button className={c.blocked ? 'secondary' : 'danger'} onClick={() => block(c.id, !c.blocked)}>{c.blocked ? 'Разблокировать' : 'Заблокировать'}</button>
+              {isAdmin && <button className={c.blocked ? 'secondary' : 'danger'} onClick={() => block(c.id, !c.blocked)}>{c.blocked ? 'Разблокировать' : 'Заблокировать'}</button>}
             </div></td>
           </tr>
         ))}</tbody>
       </table>
+      {!data?.length && <p className="muted">Клиентов не найдено</p>}
+      {openId && !orderId && <ClientCard id={openId} onClose={() => { setOpenId(null); reload(); }} onOpenOrder={setOrderId} />}
+      {orderId && <OrderModal id={orderId} onClose={() => setOrderId(null)} />}
+      <div className="pager">
+        <button className="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>← Назад</button>
+        <span>стр. {page + 1}</span>
+        <button className="ghost" disabled={(data?.length ?? 0) < 200} onClick={() => setPage(page + 1)}>Вперёд →</button>
+      </div>
     </Card>
   );
 }
@@ -202,7 +221,15 @@ export function Promo() {
 const SETTINGS_META: Record<string, string> = {
   searchRadiiM: 'Радиусы поиска, м (через запятую)',
   offerTimeoutSec: 'Время на принятие заказа, сек',
-  maxSearchSec: 'Максимальное время поиска, сек',
+  maxSearchSec: 'Круг поиска, сек (после — отказавшие водители получают заказ снова)',
+  noDriversAlertSec: 'Сигнал оператору: заказ без водителя дольше, сек',
+  noDriversAutoCancelSec: 'Автоотмена после сигнала через, сек (0 — выкл.)',
+  supportPhone: 'Телефон диспетчерской для SMS клиентам',
+  radioEnabled: 'Рация: голосовая связь с водителями включена',
+  radioDriversToAll: 'Рация: водители могут говорить в общий эфир',
+  radioMaxSec: 'Рация: максимальная длина сообщения, сек',
+  radioRetentionDays: 'Рация: хранить записи, дней',
+  smsNoDriversText: 'SMS клиенту при автоотмене ({number}, {phone})',
   driversPerRound: 'Водителей в одном раунде',
   preorderLeadMin: 'Начинать поиск предзаказа за, мин',
   cashbackPercent: 'Кэшбэк бонусами, %',
@@ -216,6 +243,7 @@ const SETTINGS_META: Record<string, string> = {
   driverLocationStaleSec: 'Исключать из поиска без GPS дольше, сек',
   airDelaySec: 'Режим «Авто + эфир»: в эфир через, сек',
   airRadiusM: 'Радиус эфира вокруг водителя, м',
+  broadcastRadiusM: 'Режим «Всем сразу»: радиус от клиента, м (0 — все водители на линии)',
   priorityWeight: 'Вес приоритета (0–1): 0.5 — приоритет 100 «сокращает» путь вдвое',
   favoriteBoostM: 'Избранный водитель клиента ближе на, м',
   chainRadiusM: 'Цепочка: подача не дальше от точки высадки, м',

@@ -7,6 +7,8 @@ import '../client_state.dart';
 import 'order_form.dart';
 import 'order_panels.dart';
 import 'menu.dart';
+import 'trips_screen.dart';
+import 'address_search.dart';
 import 'routes_screens.dart';
 
 /// Главный экран: карта на весь экран, пин точки подачи по центру, шторка снизу.
@@ -82,9 +84,21 @@ class _HomeScreenState extends State<HomeScreen> {
     final o = s.order;
     final choosing = o == null;
     _autoFit(s);
+    final notice = s.takePriceNotice();
+    if (notice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Row(children: [const Icon(Icons.luggage_outlined, color: AppColors.accent), const SizedBox(width: 10), Expanded(child: Text(notice))]),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+          )));
+    }
+    final top = MediaQuery.of(context).padding.top;
+    final est = s.estimate;
+    final q = s.selectedQuote;
 
     return Scaffold(
       drawer: const ClientMenu(),
+      bottomNavigationBar: choosing ? const _ClientNav() : null,
       body: Stack(children: [
         TaxiMap(
           onCreated: (c) {
@@ -99,24 +113,49 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
         if (choosing) _CenterPin(moving: _mapMoving || s.pickupLoading, eta: s.selectedQuote?.etaMin),
+        // верхняя панель SuperTaxi: меню, логотип, «моё место», профиль
         Positioned(
-          top: MediaQuery.of(context).padding.top + 8,
+          top: top + 8,
           left: 12,
-          child: Builder(builder: (ctx) => _RoundButton(icon: Icons.menu, onTap: () => Scaffold.of(ctx).openDrawer())),
-        ),
-        Positioned(
-          top: MediaQuery.of(context).padding.top + 8,
           right: 12,
-          child: _RoundButton(icon: Icons.my_location, onTap: _locate),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 12, offset: Offset(0, 2))]),
+              child: Row(children: [
+                Builder(builder: (ctx) => IconButton(icon: const Icon(Icons.menu), onPressed: () => Scaffold.of(ctx).openDrawer())),
+                const BrandLogo(scale: .72),
+                const Spacer(),
+                _RoundButton(icon: Icons.my_location, onTap: _locate),
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileScreen())),
+                  child: CircleAvatar(radius: 21, backgroundColor: AppColors.accent,
+                      child: Text(((s.me?['name'] as String?) ?? '').trim().characters.firstOrNull?.toUpperCase() ?? '',
+                          style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.ink))),
+                ),
+              ]),
+            ),
+            // категории: Такси / Межгород (Ташкент — Бухара и др.) / Маршрут (городские линии)
+            if (choosing) ...[const SizedBox(height: 8), const ServiceSwitch()],
+            // сводка маршрута: км · мин · цена
+            if (choosing && est != null && s.destination != null && est.distanceM > 0) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(color: AppColors.ink, borderRadius: BorderRadius.circular(20)),
+                  child: Text(
+                    '${km(est.distanceM)} · ${t('{p0} мин', {'p0': (est.durationS / 60).ceil()})}'
+                    '${q != null ? ' · ${sum(q.priceWithDiscount)}' : ''}',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ]),
         ),
-        // категории: Такси / Межгород (Ташкент — Бухара и др.) / Маршрут (городские линии)
-        if (choosing)
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
-            left: 72,
-            right: 72,
-            child: const ServiceSwitch(),
-          ),
         Align(
           alignment: Alignment.bottomCenter,
           child: AnimatedSwitcher(
@@ -167,16 +206,49 @@ class _CenterPin extends StatelessWidget {
       );
 }
 
+/// Нижнее меню клиента: Главная / Заказы / Избранное / Профиль (в UZ — Bosh sahifa / Buyurtmalar / Sevimlilar / Profil).
+class _ClientNav extends StatelessWidget {
+  const _ClientNav();
+  @override
+  Widget build(BuildContext context) {
+    void push(Widget w) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
+    return NavigationBar(
+      height: 66,
+      backgroundColor: Colors.white,
+      indicatorColor: const Color(0x33FFC400),
+      selectedIndex: 0,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      onDestinationSelected: (i) async {
+        switch (i) {
+          case 1: push(const TripsScreen());
+          case 2:
+            // избранные адреса — в начале экрана поиска; выбранный становится точкой «Куда»
+            final s = context.read<ClientState>();
+            final p = await Navigator.of(context).push<GeoPoint>(MaterialPageRoute(
+                builder: (_) => AddressSearchScreen(title: t('Куда'), near: s.pickup)));
+            if (p != null) s.setDestination(p);
+          case 3: push(const ProfileScreen());
+        }
+      },
+      destinations: [
+        NavigationDestination(icon: const Icon(Icons.home_rounded, color: AppColors.accentDark), label: t('Главная')),
+        NavigationDestination(icon: const Icon(Icons.receipt_long_outlined), label: t('Заказы')),
+        NavigationDestination(icon: const Icon(Icons.favorite_border), label: t('Избранное')),
+        NavigationDestination(icon: const Icon(Icons.person_outline), label: t('Профиль')),
+      ],
+    );
+  }
+}
+
 class _RoundButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   const _RoundButton({required this.icon, required this.onTap});
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
+        color: AppColors.surface,
         shape: const CircleBorder(),
-        elevation: 3,
         child: InkWell(customBorder: const CircleBorder(), onTap: onTap,
-            child: Padding(padding: const EdgeInsets.all(12), child: Icon(icon, color: AppColors.ink))),
+            child: Padding(padding: const EdgeInsets.all(10), child: Icon(icon, color: AppColors.route))),
       );
 }

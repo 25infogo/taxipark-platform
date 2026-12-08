@@ -51,12 +51,19 @@ class _OfferOverlayState extends State<OfferOverlay> {
           child: Container(
             margin: const EdgeInsets.all(12),
             padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
+            decoration: BoxDecoration(color: AppColors.nightCard, borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppColors.nightLine)),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Container(width: 10, height: 10, decoration: const BoxDecoration(color: AppColors.success, shape: BoxShape.circle)),
+                const SizedBox(width: 8),
+                Text(t('Новый заказ'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              ]),
+              const SizedBox(height: 10),
               Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(sum(o.price), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
+                    Text(sum(o.price), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: AppColors.success)),
                     Row(children: [
                       Text('${o.tariff} · ${o.paymentMethod == 'CASH' ? t('наличные') : t('карта')}',
                           style: const TextStyle(color: AppColors.muted)),
@@ -76,7 +83,7 @@ class _OfferOverlayState extends State<OfferOverlay> {
                   height: 64,
                   child: Stack(alignment: Alignment.center, children: [
                     SizedBox.expand(child: CircularProgressIndicator(value: _left, strokeWidth: 5,
-                        color: _left < 0.3 ? AppColors.danger : AppColors.success, backgroundColor: AppColors.surface)),
+                        color: _left < 0.3 ? AppColors.danger : AppColors.success, backgroundColor: AppColors.nightLine)),
                     Text('$secs', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                   ]),
                 ),
@@ -86,10 +93,10 @@ class _OfferOverlayState extends State<OfferOverlay> {
                 Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(color: const Color(0xFFFFF8D6), borderRadius: BorderRadius.circular(10)),
-                  child: Text(t('Следующий заказ — рядом с точкой высадки текущего')),
+                  decoration: BoxDecoration(color: const Color(0x26FFC400), borderRadius: BorderRadius.circular(10)),
+                  child: Text(t('Следующий заказ — рядом с точкой высадки текущего'), style: const TextStyle(color: AppColors.accent)),
                 ),
-              Row(children: [
+              Wrap(runSpacing: 6, children: [
                 _Fact(icon: Icons.near_me, text: t('до клиента {p0}', {'p0': km(o.pickupDistanceM)})),
                 if (o.estDistanceM > 0) _Fact(icon: Icons.route, text: t('поездка {p0}', {'p0': km(o.estDistanceM)})),
                 _Fact(icon: Icons.star_rounded, text: o.clientRating.toStringAsFixed(1)),
@@ -101,9 +108,19 @@ class _OfferOverlayState extends State<OfferOverlay> {
                 Text(o.comment!, style: const TextStyle(color: AppColors.muted)),
               ],
               const SizedBox(height: 16),
-              AsyncButton(label: t('Принять'), color: AppColors.success, onPressed: s.acceptOffer),
-              const SizedBox(height: 8),
-              OutlinedButton(onPressed: s.declineOffer, child: Text(t('Пропустить'))),
+              Row(children: [
+                Expanded(
+                  flex: 2,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger, minimumSize: const Size.fromHeight(58),
+                        side: const BorderSide(color: AppColors.danger)),
+                    onPressed: s.declineOffer,
+                    child: Text(t('Отменить ({p0} сек)', {'p0': secs}), textAlign: TextAlign.center),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(flex: 3, child: AsyncButton(label: t('Принять заказ'), color: AppColors.success, textColor: Colors.white, onPressed: s.acceptOffer)),
+              ]),
             ]),
           ),
         ),
@@ -119,7 +136,7 @@ class _Fact extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(right: 14),
-        child: Row(children: [
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(icon, size: 16, color: AppColors.muted),
           const SizedBox(width: 4),
           Text(text, style: const TextStyle(fontSize: 13)),

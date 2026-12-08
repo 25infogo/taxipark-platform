@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 COMPOSE="docker compose -f docker-compose.yml -f docker-compose.vps.yml"
+# свои карты (SuperTaxi): подключаются, если уже установлены infra/maps/install-maps.sh
+[ -e infra/maps/data/tiles/current ] && COMPOSE="$COMPOSE -f docker-compose.maps.yml"
 [ -d .git ] && git pull --ff-only
 ./backup-vps.sh   # копия базы перед обновлением
 $COMPOSE up -d --build

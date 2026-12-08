@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as bcrypt from 'bcryptjs';
 import * as schema from './db/schema';
+import { eq } from 'drizzle-orm';
 
 async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -18,10 +19,17 @@ async function main() {
     { carClass: 'DELIVERY', name: 'Доставка', description: 'Посылки до 20 кг', baseFare: 6000, perKm: 1800, perMin: 200, minFare: 10000, cancelFee: 5000, commissionPercent: 12, sortOrder: 5 },
   ];
   for (const t of tariffs) await db.insert(schema.tariffs).values(t).onConflictDoNothing();
+  // SuperTaxi: вид доплаты «Багаж» (сумму задаёт администратор в тарифах)
+  await db.insert(schema.surchargeTypes).values({ code: 'luggage', nameRu: 'Багаж', nameUz: 'Yuk', sort: 1 }).onConflictDoNothing();
   const phone = process.env.ADMIN_PHONE ?? '+998900000000';
   const passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD ?? 'admin12345', 10);
-  await db.insert(schema.users).values({ phone, name: 'Администратор', role: 'ADMIN', passwordHash })
-    .onConflictDoUpdate({ target: schema.users.phone, set: { role: 'ADMIN', passwordHash } });
+  // Заводской администратор создаётся только если в базе ещё нет ни одного администратора:
+  // seed запускается при каждом старте (start-windows.bat) и не должен сбрасывать сменённые логин и пароль.
+  const [anyAdmin] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, 'ADMIN')).limit(1);
+  if (!anyAdmin) {
+    await db.insert(schema.users).values({ phone, name: 'Администратор', role: 'ADMIN', passwordHash })
+      .onConflictDoUpdate({ target: schema.users.phone, set: { role: 'ADMIN', passwordHash } });
+  }
   await db.insert(schema.promoCodes).values({ code: 'WELCOME', type: 'PERCENT', value: 30, maxDiscount: 15000, onlyNewUsers: true })
     .onConflictDoNothing();
   // межгород: Ташкент ↔ Бухара (цены — пример, меняются в панели «Межгород и линии»)
@@ -34,7 +42,7 @@ async function main() {
       { ...tb, fromCity: 'Бухара', toCity: 'Ташкент', fromLat: tb.toLat, fromLng: tb.toLng, toLat: tb.fromLat, toLng: tb.fromLng, sort: 2 },
     ]);
   }
-  console.log(`Seed готов. Админ: ${phone}`);
+  console.log(anyAdmin ? 'Seed готов. Администратор уже есть — логин и пароль не менялись' : `Seed готов. Админ: ${phone}`);
   await pool.end();
 }
 main().catch((e) => { console.error(e); process.exit(1); });

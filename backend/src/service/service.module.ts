@@ -25,7 +25,7 @@ import {
 const IMG_EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic' };
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), 'uploads');
-const REQUIRED_DOCS = ['LICENSE_FRONT', 'LICENSE_BACK', 'TECH_PASSPORT_FRONT', 'CAR_FRONT', 'CAR_BACK', 'CAR_LEFT', 'CAR_RIGHT', 'SELFIE'];
+import { docsSummary, REQUIRED_DOCS } from '../common/documents';
 
 class SosDto { @IsOptional() @IsNumber() lat?: number; @IsOptional() @IsNumber() lng?: number; @IsOptional() @IsString() comment?: string; }
 class TicketDto {
@@ -206,11 +206,10 @@ class ServiceController {
       .onConflictDoUpdate({ target: [driverDocuments.driverId, driverDocuments.type],
         set: { path: join('drivers', u.driverId, name), status: 'PENDING', comment: null, createdAt: new Date() } })
       .returning();
-    const uploaded = await this.db.select({ type: driverDocuments.type }).from(driverDocuments).where(eq(driverDocuments.driverId, u.driverId));
-    if (REQUIRED_DOCS.every((t) => uploaded.some((x) => x.type === t))) {
-      await this.db.update(drivers).set({ docsStatus: 'PENDING' }).where(eq(drivers.id, u.driverId));
-      this.rt.toAdmins('documents:ready', { driverId: u.driverId });
-    }
+    const all = await this.db.select({ type: driverDocuments.type, status: driverDocuments.status }).from(driverDocuments).where(eq(driverDocuments.driverId, u.driverId));
+    const status = docsSummary(all);
+    await this.db.update(drivers).set({ docsStatus: status }).where(eq(drivers.id, u.driverId));
+    if (status === 'PENDING' && (REQUIRED_DOCS as readonly string[]).includes(type)) this.rt.toAdmins('documents:ready', { driverId: u.driverId });
     return { id: doc.id, type: doc.type, status: doc.status };
   }
 
@@ -241,6 +240,19 @@ class ServiceController {
     createReadStream(path).pipe(res);
   }
 
+  /** Одобрить все загруженные фото водителя, кроме лицензии (её проверяют в «Лицензиях» с номером и сроком). */
+  @Post('admin/drivers/:id/documents/approve-all') @Auth('ADMIN', 'DISPATCHER')
+  async approveAll(@Param('id') id: string) {
+    await this.db.update(driverDocuments).set({ status: 'APPROVED', comment: null })
+      .where(and(eq(driverDocuments.driverId, id), sql`${driverDocuments.type} <> 'TAXI_LICENSE'`));
+    const all = await this.db.select().from(driverDocuments).where(eq(driverDocuments.driverId, id));
+    const status = docsSummary(all);
+    await this.db.update(drivers).set({ docsStatus: status }).where(eq(drivers.id, id));
+    const [u] = await this.db.select({ userId: users.id }).from(users).innerJoin(drivers, eq(drivers.userId, users.id)).where(eq(drivers.id, id));
+    if (u) this.rt.toUser(u.userId, 'documents:update', { docsStatus: status });
+    return { docsStatus: status };
+  }
+
   @Patch('admin/documents/:id') @Auth('ADMIN', 'DISPATCHER')
   async review(@Param('id') id: string, @Body() dto: DocReviewDto) {
     const [cur] = await this.db.select({ type: driverDocuments.type }).from(driverDocuments).where(eq(driverDocuments.id, id));
@@ -248,8 +260,8 @@ class ServiceController {
     const [doc] = await this.db.update(driverDocuments).set({ status: dto.status, comment: dto.comment }).where(eq(driverDocuments.id, id)).returning();
     if (!doc) throw new NotFoundException();
     const all = await this.db.select().from(driverDocuments).where(eq(driverDocuments.driverId, doc.driverId));
-    const status = all.some((d) => d.status === 'REJECTED') ? 'REJECTED'
-      : REQUIRED_DOCS.every((t) => all.some((d) => d.type === t && d.status === 'APPROVED')) ? 'APPROVED' : 'PENDING';
+    // только обязательные фото: отказ в лицензии или необязательном фото («салон») не закрывает выход на линию
+    const status = docsSummary(all);
     await this.db.update(drivers).set({ docsStatus: status }).where(eq(drivers.id, doc.driverId));
     const [u] = await this.db.select({ fcm: users.fcmToken, userId: users.id }).from(users)
       .innerJoin(drivers, eq(drivers.userId, users.id)).where(eq(drivers.id, doc.driverId));

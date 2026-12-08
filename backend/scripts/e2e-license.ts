@@ -64,7 +64,7 @@ async function main() {
   const otp = await call('POST', '/auth/otp/request', { phone });
   let d = await call('POST', '/auth/otp/verify', { phone, code: otp.devCode, app: 'DRIVER' });
   d = await call('POST', '/driver/register', { name: 'Лицензия Тестов', licenseNumber: `AL${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Серый', plate: `80 L ${rnd(3)} LL`, year: 2022 } }, d.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Серый', plate: `80 L ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, d.accessToken);
   const T = d.accessToken;
   const id = (await call('GET', '/me', undefined, T)).driver.id;
   await call('PATCH', `/admin/drivers/${id}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
@@ -117,7 +117,7 @@ async function main() {
   const o2 = await call('POST', '/auth/otp/request', { phone: p2 });
   let d2 = await call('POST', '/auth/otp/verify', { phone: p2, code: o2.devCode, app: 'DRIVER' });
   d2 = await call('POST', '/driver/register', { name: 'Дубль Номеров', licenseNumber: `AD${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Белый', plate: `80 D ${rnd(3)} DD`, year: 2020 } }, d2.accessToken);
+    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Белый', plate: `80 D ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2020 } }, d2.accessToken);
   await submit(d2.accessToken, { number: num, expiresAt: day(200) });
   list = await call('GET', '/admin/taxi-licenses', undefined, A);
   ok(list.items.filter((x: any) => x.number === sub.json.number).every((x: any) => x.duplicate), 'одинаковый номер у двух водителей помечен для оператора');

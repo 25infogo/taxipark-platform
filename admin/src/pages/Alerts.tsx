@@ -1,8 +1,9 @@
 // Глобальные оповещения диспетчерской: карточка входящего звонка, тревога SOS, события выплат и обращений.
 import { useEffect, useState } from 'react';
-import { geocode } from '../maps';
-import { api, fmt, realtime } from '../api';
-import { Modal, useAsync, useToast } from '../ui';
+import { api, fmt, realtime, STATUS } from '../api';
+import { Modal, useToast } from '../ui';
+import { OrderModal } from './Orders';
+import { NewOrder, normalizePhone } from './NewOrder';
 
 /** Короткий звуковой сигнал (Web Audio) — без файлов. */
 export function beep(times = 1, freq = 880) {
@@ -17,61 +18,23 @@ export function beep(times = 1, freq = 880) {
   } catch { /* браузер заблокировал звук до первого клика */ }
 }
 
-/** Быстрый заказ по звонку: адреса клиента — в один клик, тариф последней поездки. */
+/** Карточка входящего звонка: кто звонит и сколько ездил; «Оформить заказ» открывает полную форму с подсказками адресов. */
 export function CallCard({ card, onClose }: { card: any; onClose: () => void }) {
-  const toast = useToast();
-  const { data: tariffs } = useAsync(() => api<any[]>('/tariffs'), []);
-  const [from, setFrom] = useState<any>(card.addresses?.[0] ?? null);
-  const [to, setTo] = useState<any>(null);
-  const [tariffId, setTariffId] = useState<string>(card.lastTariffId ?? '');
-  const [name, setName] = useState(card.client?.name ?? '');
-  const [comment, setComment] = useState('');
-  const [fromText, setFromText] = useState('');
-  const [toText, setToText] = useState('');
-
-
-  const create = async () => {
-    try {
-      const f = from ?? (fromText ? await geocode(fromText) : null);
-      if (!f) throw new Error('Укажите адрес подачи');
-      const t = to ?? (toText ? await geocode(toText) : undefined);
-      const o = await api('/admin/orders', { method: 'POST', body: {
-        phone: card.phone, name: name || undefined, from: { address: f.address, lat: f.lat, lng: f.lng },
-        to: t ? { address: t.address, lat: t.lat, lng: t.lng } : undefined, tariffId: tariffId || tariffs?.[0]?.id, comment: comment || undefined,
-      } });
-      toast.ok(`Заказ №${o.number} создан, идёт поиск`);
-      setTimeout(onClose, 900);
-    } catch (e) { toast.err(e); }
-  };
-
-  const chip = (a: any, sel: any, set: (x: any) => void) => (
-    <button key={a.address} className={sel?.address === a.address ? '' : 'secondary'} onClick={() => set(sel?.address === a.address ? null : a)}>
-      {a.address}{a.count > 1 ? ` · ${a.count}` : ''}
-    </button>
-  );
-
+  const [ordering, setOrdering] = useState(false);
+  if (ordering) return <NewOrder phone={card.phone} onClose={onClose} />;
   return (
     <Modal title={`Входящий звонок · ${card.phone}${card.ext ? ` → доб. ${card.ext}` : ''}`} onClose={onClose}>
-      {toast.node}
       {card.client ? (
         <div className="kv">
           <div>Клиент</div><div><b>{card.client.name ?? 'без имени'}</b> · ★{card.client.rating} · бонусы {card.client.bonusBalance}{card.client.blocked && <span className="neg"> · ЗАБЛОКИРОВАН</span>}</div>
           <div>Поездок</div><div>{card.stats?.completed} выполнено из {card.stats?.total}, отмен клиентом {card.stats?.cancelled}</div>
-          {card.active && <><div>Активный заказ</div><div className="neg">№{card.active.number} · {card.active.status} · {card.active.fromAddress}</div></>}
+          {card.active && <><div>Активный заказ</div><div className="neg">№{card.active.number} · {STATUS[card.active.status]?.label ?? card.active.status} · {card.active.fromAddress}</div></>}
+          {(card.addresses ?? []).length > 0 && <><div>Частые адреса</div><div>{card.addresses.slice(0, 4).map((a: any) => a.address).join(' · ')}</div></>}
         </div>
       ) : <p className="muted">Новый клиент — будет зарегистрирован при оформлении заказа.</p>}
-      <div className="form" style={{ marginTop: 12 }}>
-        <label>Имя<input value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label>Откуда</label>
-        <div className="actions" style={{ marginTop: 0 }}>{(card.addresses ?? []).map((a: any) => chip(a, from, setFrom))}</div>
-        {!from && <input placeholder="Адрес подачи" value={fromText} onChange={(e) => setFromText(e.target.value)} />}
-        <label>Куда</label>
-        <div className="actions" style={{ marginTop: 0 }}>{(card.addresses ?? []).filter((a: any) => a.address !== from?.address).map((a: any) => chip(a, to, setTo))}</div>
-        {!to && <input placeholder="Адрес назначения (можно пусто — по счётчику)" value={toText} onChange={(e) => setToText(e.target.value)} />}
-        <label>Тариф<select value={tariffId} onChange={(e) => setTariffId(e.target.value)}>
-          {(tariffs ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-        <label>Комментарий<input value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-        <button onClick={create}>Создать заказ</button>
+      <div className="actions">
+        <button onClick={() => setOrdering(true)} disabled={card.client?.blocked}>Оформить заказ</button>
+        <button className="secondary" onClick={onClose}>Закрыть</button>
       </div>
     </Modal>
   );
@@ -80,7 +43,26 @@ export function CallCard({ card, onClose }: { card: any; onClose: () => void }) 
 export function GlobalAlerts() {
   const [call, setCall] = useState<any | null>(null);
   const [sos, setSos] = useState<any[]>([]);
+  const [waiting, setWaiting] = useState<any[]>([]); // FR-012: заказы без водителя
+  const [openOrder, setOpenOrder] = useState<string | null>(null);
+  const [, tick] = useState(0);
   const toast = useToast();
+
+  useEffect(() => {
+    api<any[]>('/admin/orders-waiting').then((l) => setWaiting(l.map((w) => ({ ...w, _at: Date.now() })))).catch(() => null);
+    const s = realtime();
+    const onAlert = (w: any) => { beep(3, 520); setWaiting((list) => [{ ...w, _at: Date.now() }, ...list.filter((x) => x.orderId !== w.orderId)]); };
+    const onUpd = (o: any) => { if (o?.id && !['SEARCHING', 'NO_DRIVERS'].includes(o.status)) setWaiting((list) => list.filter((x) => x.orderId !== o.id)); };
+    const onClosed = (x: any) => setWaiting((list) => list.filter((w) => w.orderId !== x.orderId));
+    s.on('order:alert', onAlert); s.on('order:update', onUpd); s.on('order:alert:closed', onClosed);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => { s.off('order:alert', onAlert); s.off('order:update', onUpd); s.off('order:alert:closed', onClosed); clearInterval(t); };
+  }, []);
+  const left = (iso: string | null) => {
+    if (!iso) return null;
+    const sec = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 1000));
+    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     const s = realtime();
@@ -91,9 +73,12 @@ export function GlobalAlerts() {
     const onTicket = (t: any) => { beep(1); toast.ok(`Новое обращение №${t.number}: ${t.subject}`); };
     const onDocs = () => toast.ok('Водитель загрузил все документы — нужна проверка');
     s.on('call:incoming', onCall); s.on('sos', onSos); s.on('sos:resolved', onSosResolved);
+    // голосовое водителя, пока оператор не на странице «Рация»
+    const onRadio = (m: any) => { if (!m.fromStaff && location.hash !== '#radio') { beep(1, 740); toast.ok(`Рация: ${m.fromCallsign ?? ''} ${m.fromName} — голосовое (${Math.round(m.durationMs / 1000)} с)`); } };
+    s.on('radio:message', onRadio);
     s.on('withdrawal:new', onWd); s.on('ticket:new', onTicket); s.on('documents:ready', onDocs);
     return () => { s.off('call:incoming', onCall); s.off('sos', onSos); s.off('sos:resolved', onSosResolved);
-      s.off('withdrawal:new', onWd); s.off('ticket:new', onTicket); s.off('documents:ready', onDocs); };
+      s.off('withdrawal:new', onWd); s.off('radio:message', onRadio); s.off('ticket:new', onTicket); s.off('documents:ready', onDocs); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -114,6 +99,19 @@ export function GlobalAlerts() {
           ))}
         </div>
       )}
+      {waiting.length > 0 && (
+        <div className="sos-bar">
+          {waiting.map((w) => (
+            <div key={w.orderId} className="wait-item">
+              <b>Нет машины</b> · заказ №{w.number} ждёт {Math.max(1, Math.round(((w.waitingSec ?? 0) + (Date.now() - w._at) / 1000) / 60))} мин · {w.fromAddress} · {w.clientPhone}
+              {w.autoCancelAt && <span> · автоотмена через <b>{left(w.autoCancelAt)}</b></span>}
+              <button onClick={() => setOpenOrder(w.orderId)}>Назначить водителя</button>
+              <button className="secondary" onClick={() => setWaiting((list) => list.filter((x) => x.orderId !== w.orderId))}>Скрыть</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {openOrder && <OrderModal id={openOrder} onClose={() => setOpenOrder(null)} />}
       {call && <CallCard card={call} onClose={() => setCall(null)} />}
     </>
   );
@@ -134,18 +132,19 @@ export function ModeSwitch() {
     try { const r = await api('/admin/dispatch-mode', { method: 'PUT', body: { mode: m } }); setMode(r.mode); toast.ok(`Режим: ${LABEL[m]}`); }
     catch (e) { toast.err(e); }
   };
-  const LABEL: Record<string, string> = { AUTO: 'Авто-распределение', AIR: 'Эфир', HYBRID: 'Авто + эфир' };
+  const LABEL: Record<string, string> = { AUTO: 'Авто-распределение', HYBRID: 'Авто + эфир', AIR: 'Эфир', ALL: 'Всем сразу' };
   const HINT: Record<string, string> = {
     AUTO: 'Система сама предлагает заказ лучшему водителю, водители ожидают',
     AIR: 'Водители сами выбирают и берут заказы из эфира',
     HYBRID: 'Сначала предложение водителю, неразобранные заказы уходят в эфир',
+    ALL: 'Заказ мгновенно приходит на телефон всем свободным водителям на линии, получает первый принявший',
   };
   return (
     <div className="mode-switch" title={mode ? HINT[mode] : ''}>
       {toast.node}
       <span className="muted">Приём заказов:</span>
-      {['AUTO', 'HYBRID', 'AIR'].map((m) => (
-        <button key={m} className={mode === m ? '' : 'secondary'} onClick={() => set(m)}>{LABEL[m]}</button>
+      {['AUTO', 'HYBRID', 'AIR', 'ALL'].map((m) => (
+        <button key={m} className={mode === m ? '' : 'secondary'} title={HINT[m]} onClick={() => set(m)}>{LABEL[m]}</button>
       ))}
     </div>
   );
@@ -159,7 +158,7 @@ export function PhoneLookup() {
   return (
     <>
       {toast.node}
-      <form className="lookup" onSubmit={async (e) => { e.preventDefault(); try { setCard(await api(`/admin/callers/${encodeURIComponent(phone)}`)); } catch (er) { toast.err(er); } }}>
+      <form className="lookup" onSubmit={async (e) => { e.preventDefault(); try { setCard(await api(`/admin/callers/${encodeURIComponent(normalizePhone(phone))}`)); } catch (er) { toast.err(er); } }}>
         <input placeholder="Телефон клиента" value={phone} onChange={(e) => setPhone(e.target.value)} />
         <button className="secondary">Найти</button>
       </form>

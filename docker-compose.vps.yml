@@ -30,6 +30,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:-}
     volumes:
       - ./deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/maps/data/www:/srv/tiles:ro   # стили и шрифты своих карт
       - caddy_data:/data
       - caddy_config:/config
     restart: always

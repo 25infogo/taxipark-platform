@@ -17,7 +17,27 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=(self)"
 		-Server
 	}
-	reverse_proxy admin:80
+	# свои векторные плитки (docker-compose.maps.yml): /tiles/{z}/{x}/{y}.mvt → go-pmtiles, стили и шрифты — файлы
+	handle_path /tiles/* {
+		header Access-Control-Allow-Origin *
+		@mvt path_regexp mvt ^/\d+/\d+/\d+\.mvt$
+		handle @mvt {
+			rewrite * /uzbekistan{path}
+			header Cache-Control "public, max-age=604800"
+			reverse_proxy tiles:8080
+		}
+		handle /uzbekistan.json {
+			reverse_proxy tiles:8080
+		}
+		handle {
+			header Cache-Control "public, max-age=86400"
+			root * /srv/tiles
+			file_server
+		}
+	}
+	handle {
+		reverse_proxy admin:80
+	}
 }
 
 # Нужен ещё и www.домен? Добавьте DNS-запись www и раскомментируйте:

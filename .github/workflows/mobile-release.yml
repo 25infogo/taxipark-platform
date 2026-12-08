@@ -23,7 +23,7 @@ on:
       changelog: { description: 'Что нового', required: false }
       release_token: { description: 'RELEASE_TOKEN сервера для публикации APK на сайт (пусто — секрет RELEASE_TOKEN; нет — только Artifacts)', required: false, default: '' }
       yandex_key: { description: 'Ключ Yandex MapKit Mobile SDK (пусто — секрет YANDEX_MAPKIT_KEY)', required: false, default: '' }
-      api_url: { description: 'Адрес сервера для приложений (пусто — секрет API_URL)', required: false, default: 'http://192.168.1.5:3000' }
+      api_url: { description: 'Адрес сервера для приложений (пусто — секрет API_URL)', required: false, default: 'https://supertaxiuz.uz' }
   # запасной запуск сборки: push в ветку build-apk (версия 1.0.0, адрес по умолчанию)
   push:
     branches: [build-apk]
@@ -34,7 +34,7 @@ jobs:
     env:
       HAS_RELEASE_TOKEN: ${{ (inputs.release_token || secrets.RELEASE_TOKEN) != '' }}
       RTOKEN: ${{ inputs.release_token || secrets.RELEASE_TOKEN }}
-      API: ${{ inputs.api_url || secrets.API_URL || 'http://192.168.1.5:3000' }}
+      API: ${{ inputs.api_url || secrets.API_URL || 'https://supertaxiuz.uz' }}
       VERSION: ${{ inputs.version || '1.0.0' }}
       MAPKIT_KEY: ${{ inputs.yandex_key || secrets.YANDEX_MAPKIT_KEY }}
     strategy:
@@ -43,7 +43,8 @@ jobs:
         include:
           - { app: driver, dir: driver_app }
           - { app: client, dir: client_app }
-          - { app: route,  dir: route_driver_app } # «TaxiPark Маршрут»: межгород и линии
+          - { app: route,  dir: route_driver_app } # «SuperTaxi Маршрут»: межгород и линии
+          - { app: operator, dir: operator_app }   # «SuperTaxi Оператор»: панель оператора в телефоне
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -104,6 +105,11 @@ jobs:
   # скачайте из вкладки Actions → этот запуск → Artifacts → sms-gateway-apk.
   sms-gateway:
     runs-on: ubuntu-latest
+    env:
+      HAS_RELEASE_TOKEN: ${{ (inputs.release_token || secrets.RELEASE_TOKEN) != '' }}
+      RTOKEN: ${{ inputs.release_token || secrets.RELEASE_TOKEN }}
+      API: ${{ inputs.api_url || secrets.API_URL || 'https://supertaxiuz.uz' }}
+      VERSION: ${{ inputs.version || '1.0.0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -113,6 +119,15 @@ jobs:
       - name: Сборка APK шлюза
         working-directory: mobile/sms_gateway_app
         run: gradle assembleRelease
+      - name: Публикация на сервер
+        if: env.HAS_RELEASE_TOKEN == 'true'
+        continue-on-error: true
+        working-directory: mobile/sms_gateway_app
+        run: |
+          echo "::add-mask::$RTOKEN"
+          curl -fsS -X POST "$API/api/apps/releases/ci" -H "X-Release-Token: $RTOKEN" \
+            -F app=gateway -F platform=android -F version=$VERSION -F build=$(( ${{ github.run_number }} + 3000 )) \
+            -F "changelog=${{ inputs.changelog }}" -F file=@app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: sms-gateway-apk

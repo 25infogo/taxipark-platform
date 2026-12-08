@@ -165,12 +165,12 @@ async function main() {
   console.log('\n4. Фильтры водителя и «Домой»');
   await call('POST', '/driver/filters', { minPrice: 999999 }, dA.token);
   await call('POST', '/driver/filters', { payments: ['CARD'] }, dB.token);
-  await call('PUT', '/admin/settings', { maxSearchSec: 6 }, A);
+  await call('PUT', '/admin/settings', { maxSearchSec: 6, noDriversAutoCancelSec: 0 }, A);
   o = await order(c1);
   const nd = await c1.sock.wait('order:update', (x) => x.id === o.id && x.status === 'NO_DRIVERS', 20000);
   ok(nd && !(dA.sock.events['offer:new'] ?? []).some((x) => x.order.id === o.id) && !(dB.sock.events['offer:new'] ?? []).some((x) => x.order.id === o.id),
     'заказ не подошёл под фильтры (мин. цена у А, только карта у Б) — предложений не было');
-  await call('PUT', '/admin/settings', { maxSearchSec: 240 }, A);
+  await call('PUT', '/admin/settings', { maxSearchSec: 240, noDriversAutoCancelSec: 600 }, A);
   await call('POST', '/driver/filters', { home: { on: true, lat: TO.lat - 0.01, lng: TO.lng + 0.01, address: 'Дом' } }, dA.token);
   await call('POST', '/driver/filters', {}, dB.token);
   await call('PATCH', `/admin/drivers/${dA.id}`, { acceptMode: 'AIR' }, A);

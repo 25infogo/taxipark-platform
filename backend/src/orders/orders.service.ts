@@ -5,9 +5,10 @@
 //       └────────────────────┴──────────── cancel ───────────────┴──┼────────────────────┘──▶ CANCELLED
 //                                         отмена водителем ─────────┘ (возврат в SEARCHING)
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, isNull, lte, sql, count } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, sql, count, SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
 import { haversineM } from '../common/geo';
 import { PushService } from '../notifications/notifications';
@@ -22,6 +23,8 @@ import {
   cars, chatMessages, drivers, driverShifts, orders, promoCodes, tariffs, users, Order, PaymentMethod,
   payments as paymentsTable,
 } from '../db/schema';
+
+const driverUserH = alias(users, 'driver_user_h');
 
 export interface CreateOrderInput {
   from: PointDto; to?: PointDto; stops?: PointDto[];
@@ -54,7 +57,8 @@ export class OrdersService {
       const diffMin = (scheduledAt.getTime() - Date.now()) / 60000;
       if (diffMin < 30) throw new BadRequestException('Предзаказ — не ранее чем через 30 минут');
       if (diffMin > 7 * 24 * 60) throw new BadRequestException('Предзаказ — не позднее чем через 7 дней');
-    } else {
+    } else if (!createdById) {
+      // клиент в приложении — один активный заказ; оператор может отправить по тому же номеру ещё машину
       const [{ n }] = await this.db.select({ n: count() }).from(orders)
         .where(and(eq(orders.clientId, clientId), inArray(orders.status, [...ACTIVE])));
       if (n > 0) throw new ConflictException('У вас уже есть активный заказ');
@@ -65,10 +69,22 @@ export class OrdersService {
     if (dto.paymentMethod === 'CARD' && !(await this.cardsSvc.defaultCard(clientId))) {
       throw new BadRequestException('Привяжите карту, чтобы оплачивать поездки автоматически');
     }
-    const route = this.pricing.route(dto);
+    await this.pricing.assertServiceZone(dto.from);
+    const s = await this.settings.get();
+    const route = await this.pricing.route(dto);
     const surge = scheduledAt ? 1 : await this.pricing.surgeAt(dto.from.lat, dto.from.lng);
     const zone = await this.pricing.zoneEffect(dto.from, dto.to);
-    const price = this.pricing.calc(tariff, route.distanceM, route.durationS, surge, zone);
+    // SuperTaxi 001: режим ценовых зон — фиксированная цена зоны (+ км вне зоны); иначе счётчик v2
+    let price: number;
+    let zoneFields: Partial<typeof orders.$inferInsert> = { pricingMode: 'METER', priceBreakdown: { mode: 'METER' } };
+    if (s.pricingMode === 'ZONE') {
+      const q = await this.pricing.zoneQuote(tariff, dto.from, route, !!dto.to, surge, zone.extra);
+      if (!q) throw new UnprocessableEntityException({ statusCode: 422, code: 'NO_TARIFF', message: 'Для этой точки подачи нет тарифа. Оператор уже знает' });
+      price = q.price;
+      zoneFields = { pricingMode: 'ZONE', pricingZoneId: q.pricingZoneId, zoneTariffId: q.zoneTariffId, estOutsideM: q.outsideM, priceBreakdown: q.breakdown };
+    } else {
+      price = this.pricing.calc(tariff, route.distanceM, route.durationS, surge, zone, s.priceRoundTo);
+    }
 
     let promoId: string | null = null, discount = 0;
     if (dto.promoCode) {
@@ -88,6 +104,7 @@ export class OrdersService {
       passengerName: dto.passengerName, passengerPhone: dto.passengerPhone,
       shareToken: randomBytes(9).toString('base64url'),
       zoneExtra: zone.extra, zoneMultiplier: zone.multiplier,
+      ...zoneFields,
     }).returning();
 
     this.rt.joinOrder(clientId, o.id);
@@ -103,16 +120,54 @@ export class OrdersService {
     return rows[0] ? this.views.view(rows[0].id) : null;
   }
 
-  async history(filter: { clientId?: string; driverId?: string }, limit = 30, offset = 0) {
-    const where = filter.clientId ? eq(orders.clientId, filter.clientId) : eq(orders.driverId, filter.driverId!);
-    return this.db.select({
+  /**
+   * «Мои поездки» клиента и «Заказы» водителя. Клиент видит водителя и машину (без телефона), водитель — имя
+   * клиента (без телефона) и свой доход: цена − комиссия парка + чаевые. Водитель может выбрать период и статус.
+   */
+  async history(filter: { clientId?: string; driverId?: string }, limit = 30, offset = 0,
+    opts: { from?: string; to?: string; status?: 'COMPLETED' | 'CANCELLED' } = {}) {
+    const conds: SQL[] = [filter.clientId ? eq(orders.clientId, filter.clientId) : eq(orders.driverId, filter.driverId!)];
+    if (opts.from) conds.push(gte(orders.createdAt, new Date(opts.from)));
+    if (opts.to) conds.push(lte(orders.createdAt, new Date(opts.to)));
+    if (opts.status) conds.push(eq(orders.status, opts.status));
+    const base = {
       id: orders.id, number: orders.number, status: orders.status, fromAddress: orders.fromAddress,
       toAddress: orders.toAddress, finalPrice: orders.finalPrice, estimatedPrice: orders.estimatedPrice,
-      toPay: orders.toPay, commission: orders.commission, paymentMethod: orders.paymentMethod,
-      paymentStatus: orders.paymentStatus, scheduledAt: orders.scheduledAt,
-      createdAt: orders.createdAt, completedAt: orders.completedAt, tariff: tariffs.name,
-    }).from(orders).innerJoin(tariffs, eq(tariffs.id, orders.tariffId))
-      .where(where).orderBy(desc(orders.createdAt)).limit(Math.min(limit, 100)).offset(offset);
+      toPay: orders.toPay, paymentMethod: orders.paymentMethod, paymentStatus: orders.paymentStatus,
+      scheduledAt: orders.scheduledAt, createdAt: orders.createdAt, startedAt: orders.startedAt, completedAt: orders.completedAt,
+      cancelledBy: orders.cancelledBy, tariff: tariffs.name, tips: orders.tips,
+      distanceM: sql<number | null>`coalesce(${orders.actualDistanceM}, ${orders.estDistanceM})`,
+    };
+    const q = filter.clientId
+      ? this.db.select({
+        ...base, clientRating: orders.clientRating,
+        driverName: driverUserH.name, car: sql<string | null>`nullif(concat_ws(' ', ${cars.color}, ${cars.brand}, ${cars.model}), '')`, plate: cars.plate,
+      }).from(orders).innerJoin(tariffs, eq(tariffs.id, orders.tariffId))
+        .leftJoin(drivers, eq(drivers.id, orders.driverId)).leftJoin(driverUserH, eq(driverUserH.id, drivers.userId))
+        .leftJoin(cars, eq(cars.driverId, drivers.id))
+      : this.db.select({
+        ...base, commission: orders.commission, driverRating: orders.driverRating, clientName: users.name,
+        earned: sql<number | null>`case when ${orders.status} = 'COMPLETED' then coalesce(${orders.finalPrice}, 0) - coalesce(${orders.commission}, 0) + coalesce(${orders.tips}, 0) end`,
+      }).from(orders).innerJoin(tariffs, eq(tariffs.id, orders.tariffId)).innerJoin(users, eq(users.id, orders.clientId));
+    return q.where(and(...conds)).orderBy(desc(orders.createdAt)).limit(Math.min(limit, 100)).offset(offset);
+  }
+
+  /** Итоги водителя за период: выполнено и отменено, выручка, комиссия, чаевые, чистый доход, наличные и безнал. */
+  async driverSummary(driverId: string, from?: string, to?: string) {
+    const conds: SQL[] = [eq(orders.driverId, driverId)];
+    if (from) conds.push(gte(orders.createdAt, new Date(from)));
+    if (to) conds.push(lte(orders.createdAt, new Date(to)));
+    const done = sql`${orders.status} = 'COMPLETED'`;
+    const [r] = await this.db.select({
+      completed: sql<number>`count(*) filter (where ${done})::int`,
+      cancelled: sql<number>`count(*) filter (where ${orders.status} = 'CANCELLED')::int`,
+      gross: sql<number>`coalesce(sum(${orders.finalPrice}) filter (where ${done}), 0)::int`,
+      commission: sql<number>`coalesce(sum(${orders.commission}) filter (where ${done}), 0)::int`,
+      tips: sql<number>`coalesce(sum(${orders.tips}) filter (where ${done}), 0)::int`,
+      cash: sql<number>`coalesce(sum(${orders.finalPrice}) filter (where ${done} and ${orders.paymentMethod} = 'CASH'), 0)::int`,
+      distanceM: sql<number>`coalesce(sum(coalesce(${orders.actualDistanceM}, ${orders.estDistanceM})) filter (where ${done}), 0)::int`,
+    }).from(orders).where(and(...conds));
+    return { ...r, net: r.gross - r.commission + r.tips, cashless: r.gross - r.cash };
   }
 
   async getForUser(orderId: string, u: JwtUser) {
@@ -120,7 +175,14 @@ export class OrdersService {
     if (!v) throw new NotFoundException('Заказ не найден');
     const isAdmin = u.role === 'ADMIN' || u.role === 'DISPATCHER';
     if (!isAdmin && v.clientId !== u.sub && v.driverId !== u.driverId) throw new ForbiddenException();
-    return v;
+    if (isAdmin) return v;
+    const pub: any = this.views.forParticipant(v);
+    if (u.role === 'CLIENT') {
+      // клиенту не нужны комиссия парка и служебные поля
+      const { commission, createdById, noDriversAlertAt, airAt, chained, ...rest } = pub;
+      return rest;
+    }
+    return pub;
   }
 
   async cancelByClient(clientId: string, orderId: string, reason?: string) {
@@ -136,7 +198,7 @@ export class OrdersService {
     const late = o.status === 'ARRIVED'
       || (o.status === 'ASSIGNED' && o.assignedAt && Date.now() - o.assignedAt.getTime() > s.clientFreeCancelSec * 1000);
     const fee = late && o.paymentMethod !== 'CASH' ? tariff.cancelFee : 0;
-    return this.cancel(o, 'CLIENT', reason, fee);
+    return this.views.forParticipant(await this.cancel(o, 'CLIENT', reason, fee));
   }
 
   async cancel(o: Order, by: 'CLIENT' | 'DRIVER' | 'DISPATCHER' | 'SYSTEM', reason?: string, fee = 0) {
@@ -172,7 +234,7 @@ export class OrdersService {
       const [d] = await this.db.select({ userId: drivers.userId }).from(drivers).where(eq(drivers.id, o.driverId));
       await this.applyRating(d.userId, rating);
     }
-    return this.views.view(orderId);
+    return this.views.forParticipant(await this.views.view(orderId));
   }
 
   private async applyRating(userId: string, rating: number) {
@@ -242,7 +304,7 @@ export class OrdersService {
     const [driver] = await this.db.select().from(drivers).where(eq(drivers.id, driverId));
     const [client] = await this.db.select().from(users).where(eq(users.id, o.clientId));
     const s = await this.settings.get();
-    const { finalPrice, waitMin } = await this.pricing.final(o, tariff);
+    const { finalPrice, waitMin, finalOutsideM, breakdown } = await this.pricing.final(o, tariff);
 
     // промокод пересчитывается от итоговой суммы
     let discount = 0;
@@ -262,6 +324,7 @@ export class OrdersService {
       const [done] = await tx.update(orders).set({
         status: 'COMPLETED', completedAt: new Date(), actualDistanceM, waitPaidMin: waitMin,
         finalPrice, discount, bonusUsed, toPay, commission, paymentStatus,
+        ...(finalOutsideM !== undefined ? { finalOutsideM } : {}), ...(breakdown ? { priceBreakdown: breakdown } : {}),
       }).where(and(eq(orders.id, orderId), eq(orders.status, 'IN_PROGRESS'))).returning();
       if (!done) throw new ConflictException('Заказ уже завершён');
       const t = tx as unknown as DB;
@@ -294,7 +357,7 @@ export class OrdersService {
     this.rt.leaveOrder(orderId);
     await this.push.send(client.fcmToken, 'Поездка завершена',
       o.paymentMethod === 'CASH' ? `Оплатите водителю ${toPay} сум` : `Сумма поездки: ${toPay} сум`, { type: 'order', orderId });
-    return v;
+    return this.views.forParticipant(v);
   }
 
   /** Списание с карты. При отказе клиент получит ссылку Click/Payme, водителю деньги зачислятся после оплаты. */

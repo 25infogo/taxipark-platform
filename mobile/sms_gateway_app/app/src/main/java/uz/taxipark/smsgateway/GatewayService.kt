@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -34,6 +36,7 @@ class GatewayService : Service() {
     private lateinit var prefs: Prefs
     private lateinit var api: Api
     private lateinit var sender: SmsSender
+    private lateinit var journal: Journal
     private var socket: Socket? = null
     private val worker = HandlerThread("gateway").apply { start() }
     private val h = Handler(worker.looper)
@@ -50,6 +53,7 @@ class GatewayService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         api = Api(prefs)
+        journal = Journal(this)
         sender = SmsSender(this) { id, status, err -> h.post { report(id, status, err) } }
         sender.register()
         createChannel()
@@ -67,6 +71,7 @@ class GatewayService : Service() {
         h.post(heartbeat)
         h.postDelayed(poll, 5_000)
         if (sendThread == null) sendThread = Thread(::sendLoop, "sms-send").apply { start() }
+        watchNetwork()
         return START_STICKY
     }
 
@@ -92,13 +97,29 @@ class GatewayService : Service() {
     private fun enqueue(job: SmsJob) {
         val duplicate = synchronized(seen) { seen.put(job.id, true) != null } // одно сообщение — одна отправка
         if (duplicate) return
+        journal.queued(job)
         queue.offer(job)
+        queued = queue.size
+        update(null)
+    }
+
+    // сеть вернулась (Wi-Fi ↔ мобильный интернет) — переподключаемся сразу, не дожидаясь таймера
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private fun watchNetwork() {
+        if (netCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        netCallback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                h.post { if (socket?.connected() != true) socket?.connect(); heartbeat.run() }
+            }
+        }.also { runCatching { cm.registerDefaultNetworkCallback(it) } }
     }
 
     private fun sendLoop() {
         while (!Thread.currentThread().isInterrupted) {
             try {
                 val job = queue.take()
+                queued = queue.size
                 sender.send(job)
                 Thread.sleep(1_500)
             } catch (e: InterruptedException) { return }
@@ -106,7 +127,9 @@ class GatewayService : Service() {
     }
 
     private fun report(id: String, status: String, err: String?) {
-        if (status == "SENT") { prefs.incSent(); update(null) }
+        journal.result(id, status, err)
+        if (status == "SENT") prefs.incSent()
+        update(null)
         if (status == "FAILED") synchronized(seen) { seen.remove(id) } // сервер может прислать повтор — разрешаем
         if (err != null) prefs.lastError = err
         // до 3 попыток: при плохой сети отчёт не должен потеряться, иначе сервер повторит отправку
@@ -117,8 +140,9 @@ class GatewayService : Service() {
         }
     }
 
-    private val heartbeat = object : Runnable {
+    private val heartbeat: Runnable = object : Runnable {
         override fun run() {
+            h.removeCallbacks(this)
             try {
                 val cfg = api.heartbeat(state())
                 prefs.name = cfg.optString("name", prefs.name)
@@ -164,6 +188,9 @@ class GatewayService : Service() {
 
     private fun stopAll() {
         h.removeCallbacksAndMessages(null)
+        netCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
+        netCallback = null
+        queued = 0
         socket?.disconnect(); socket = null
         sendThread?.interrupt(); sendThread = null
         wake?.let { if (it.isHeld) it.release() }; wake = null
@@ -179,7 +206,6 @@ class GatewayService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
-    private var lastStatus = "Подключение…"
     private fun update(status: String?) {
         if (status != null) lastStatus = status
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(lastStatus))
@@ -189,9 +215,10 @@ class GatewayService : Service() {
     private fun notification(status: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_gateway)
-            .setContentTitle("TaxiPark SMS-шлюз${if (prefs.name.isNotBlank()) " · ${prefs.name}" else ""}")
-            .setContentText("$status · отправлено сегодня ${prefs.sentToday()}")
+            .setSmallIcon(R.drawable.ic_notify)
+            .setColor(0xFF22C55E.toInt())
+            .setContentTitle("SuperTaxi SMS-шлюз${if (prefs.name.isNotBlank()) " · ${prefs.name}" else ""}")
+            .setContentText("$status · отправлено сегодня ${journal.today("sent")}${if (queued > 0) " · в очереди $queued" else ""}")
             .setOngoing(true).setContentIntent(open).build()
     }
 
@@ -200,6 +227,10 @@ class GatewayService : Service() {
         const val NOTIF_ID = 1
         const val ACTION_STOP = "uz.taxipark.smsgateway.STOP"
         const val ACTION_STATUS = "uz.taxipark.smsgateway.STATUS"
+
+        /** Для экрана приложения: последнее состояние службы и размер очереди. */
+        @Volatile var lastStatus = "Подключение…"
+        @Volatile var queued = 0
 
         fun start(ctx: Context) = androidx.core.content.ContextCompat.startForegroundService(ctx, Intent(ctx, GatewayService::class.java))
         fun stop(ctx: Context) = ctx.startService(Intent(ctx, GatewayService::class.java).setAction(ACTION_STOP))

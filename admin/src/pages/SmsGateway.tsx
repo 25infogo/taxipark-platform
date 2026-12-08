@@ -87,7 +87,7 @@ export default function SmsGateway() {
 
       {provider === 'gateway' && online === 0 && (
         <div className="alert-bar">Ни один телефон-шлюз не на связи — клиенты и водители не получат коды входа. Проверьте, что телефон включён,
-          на зарядке и приложение «TaxiPark SMS-шлюз» запущено{data.eskizConfigured ? ', или включите запасной Eskiz' : ''}.</div>
+          на зарядке и приложение «SuperTaxi SMS-шлюз» запущено{data.eskizConfigured ? ', или включите запасной Eskiz' : ''}.</div>
       )}
 
       <div className="two">
@@ -163,7 +163,7 @@ export default function SmsGateway() {
               </tr>
             ))}
             {!data.gateways.length && <tr><td colSpan={8} className="muted" style={{ padding: 20, textAlign: 'center' }}>
-              Телефонов пока нет. Нажмите «Добавить телефон» и отсканируйте QR-код в приложении «TaxiPark SMS-шлюз».</td></tr>}
+              Телефонов пока нет. Нажмите «Добавить телефон» и отсканируйте QR-код в приложении «SuperTaxi SMS-шлюз».</td></tr>}
           </tbody>
         </table>
       </Card>
@@ -196,29 +196,54 @@ export default function SmsGateway() {
   );
 }
 
+const isLocal = (u: string) => /\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(u);
+/** Адрес сервера для телефона: из ответа сервера, а если там localhost — адрес, по которому открыта панель, или прошлый введённый. */
+function guessUrl(serverUrl: string) {
+  if (!isLocal(serverUrl)) return serverUrl;
+  try { const saved = localStorage.getItem('gw_url'); if (saved) return saved; } catch { /* */ }
+  const h = window.location.hostname;
+  return h && !/^(localhost|127\.0\.0\.1)$/.test(h) ? `${window.location.protocol}//${h}:3000` : '';
+}
+
 function ConnectModal({ c, onClose }: { c: any; onClose: () => void }) {
+  const [url, setUrl] = useState(() => guessUrl(c.url));
   const [qr, setQr] = useState('');
-  useEffect(() => { QRCode.toDataURL(c.qr, { width: 300, margin: 1 }).then(setQr); }, [c]);
+  const clean = url.trim().replace(/\/+$/, '');
+  const valid = /^https?:\/\/[^\s/]+/.test(clean) && !isLocal(clean);
+  useEffect(() => {
+    if (!valid) { setQr(''); return; }
+    try { localStorage.setItem('gw_url', clean); } catch { /* */ }
+    // QR собирается здесь, чтобы адрес можно было поправить без перезапуска сервера
+    QRCode.toDataURL(JSON.stringify({ taxipark_sms_gateway: 1, url: clean, token: c.token }), { width: 300, margin: 1 }).then(setQr);
+  }, [clean, valid, c.token]);
   return (
     <Modal title={`Подключить: ${c.name}`} onClose={onClose}>
       <div className="lic-review">
-        {/(localhost|127\.0\.0\.1)/.test(c.url) && (
-          <div className="note warn" style={{ background: '#fde2e2', padding: 10, borderRadius: 8, marginBottom: 10 }}>
-            <b>В QR-коде адрес {c.url} — телефон к нему не подключится:</b> для телефона localhost — это он сам.
-            Укажите в <code>backend\.env</code> <code>PUBLIC_URL=http://IP-компьютера:3000</code> (например http://192.168.1.5:3000),
-            перезапустите <code>start-windows.bat</code> и нажмите «Новый QR».
+        <label style={{ display: 'block', marginBottom: 10 }}>
+          <b>Адрес сервера для телефона</b>
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.5:3000" style={{ width: '100%', marginTop: 6 }} />
+          <span className="muted" style={{ fontSize: 12 }}>
+            Компьютер с сервером в той же Wi-Fi сети: http://IP-компьютера:3000 (IP — команда <code>ipconfig</code>, строка «IPv4-адрес»).
+            Сервер в интернете: https://ваш-домен.
+          </span>
+        </label>
+        {!valid && (
+          <div className="note warn" style={{ background: '#7f1d1d', color: '#fff', padding: 10, borderRadius: 8, marginBottom: 10 }}>
+            {isLocal(clean)
+              ? <><b>localhost не подойдёт:</b> для телефона localhost — это сам телефон. Впишите IP-адрес компьютера, например http://192.168.1.5:3000.</>
+              : <>Впишите адрес вида http://192.168.1.5:3000 — тогда появится QR-код.</>}
           </div>
         )}
         <div style={{ textAlign: 'center' }}>{qr && <img src={qr} alt="QR-код подключения" style={{ width: 300 }} />}</div>
         <div>
           <ol className="steps-list">
-            <li>Установите на Android-телефон с SIM-картой приложение «TaxiPark SMS-шлюз» (APK собирается из папки mobile/sms_gateway_app).</li>
+            <li>Установите на Android-телефон с SIM-картой приложение «SuperTaxi SMS-шлюз» (APK собирается из папки mobile/sms_gateway_app).</li>
             <li>Откройте приложение и нажмите «Сканировать QR». Разрешите отправку SMS и уведомления.</li>
             <li>Наведите камеру на этот код — телефон подключится и появится в списке «на связи».</li>
             <li>Поставьте телефон на зарядку, отключите для приложения экономию батареи.</li>
           </ol>
-          <p className="muted">Без камеры: в приложении «Ввести вручную» — адрес <b>{c.url}</b> и токен:</p>
-          <code style={{ wordBreak: 'break-all', display: 'block', background: '#f3f3f3', padding: 8, borderRadius: 8 }}>{c.token}</code>
+          <p className="muted">Без камеры: в приложении «Подключить вручную» — адрес <b>{clean || 'http://IP-компьютера:3000'}</b> и токен:</p>
+          <code style={{ wordBreak: 'break-all', display: 'block', background: '#0b1220', padding: 8, borderRadius: 8 }}>{c.token}</code>
           <p className="neg" style={{ fontSize: 13 }}>Код показывается один раз. Если потеряете — нажмите «Новый QR».</p>
         </div>
       </div>

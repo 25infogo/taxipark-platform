@@ -1,5 +1,5 @@
 // «Межгород и линии»: направления и цены, городские линии с остановками на карте, рейсы, заявки, брони.
-// Все цены задаёт оператор здесь; приложения клиента и «TaxiPark Маршрут» читают их с сервера.
+// Все цены задаёт оператор здесь; приложения клиента и «SuperTaxi Маршрут» читают их с сервера.
 import { useEffect, useRef, useState } from 'react';
 import { api, fmt, realtime } from '../api';
 import { Card, Modal, Stat, useAsync, useToast } from '../ui';

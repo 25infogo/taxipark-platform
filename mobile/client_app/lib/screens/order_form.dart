@@ -32,8 +32,13 @@ class OrderForm extends StatelessWidget {
     final quote = s.selectedQuote;
     return BottomPanel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _AddressTile(
-          dot: AppColors.accent,
+          caption: t('Точка отправления'),
+          dot: AppColors.route,
           text: s.pickupLoading ? t('Определяем адрес…') : (s.pickup?.address ?? t('Откуда')),
           onTap: () => _pick(context, isPickup: true),
           trailing: s.entrance?.isNotEmpty == true ? Text(t('подъезд {p0}', {'p0': s.entrance}), style: const TextStyle(color: AppColors.muted)) : null,
@@ -41,8 +46,10 @@ class OrderForm extends StatelessWidget {
         for (var i = 0; i < s.stops.length; i++)
           _AddressTile(dot: AppColors.muted, text: s.stops[i].address, onTap: () {},
               trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => s.removeStop(i))),
+        const Divider(height: 1, indent: 26, color: Color(0xFFE2E4E8)),
         _AddressTile(
-          dot: AppColors.ink,
+          caption: t('Пункт назначения'),
+          dot: AppColors.danger,
           text: s.destination?.address ?? t('Куда едем?'),
           muted: s.destination == null,
           onTap: () => _pick(context, isPickup: false),
@@ -51,7 +58,11 @@ class OrderForm extends StatelessWidget {
                   onPressed: () => _pick(context, isPickup: false, isStop: true))
               : null,
         ),
+          ]),
+        ),
         const SizedBox(height: 12),
+        Text(t('Выберите тариф'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
         if (s.estimate != null) ...[
           if (s.estimate!.surge > 1)
             Padding(
@@ -84,8 +95,27 @@ class OrderForm extends StatelessWidget {
           _Chip(icon: Icons.local_offer_outlined, label: s.promoCode ?? t('Промокод'), onTap: () => _promo(context),
               highlighted: s.promoCode != null),
         ]),
+        if (s.estimateError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(s.estimateError!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+          )
+        else if (quote?.breakdown?.isZone == true)
+          Padding(padding: const EdgeInsets.only(top: 10), child: _ZoneBreakdown(b: quote!.breakdown!)),
         const SizedBox(height: 12),
+        if (quote != null && s.estimate != null && s.estimate!.distanceM > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '≈ ${quote.byMeter ? t('от ') : ''}${sum(quote.priceWithDiscount)} • ${km(s.estimate!.distanceM)} • '
+              '${t('{p0} мин', {'p0': (s.estimate!.durationS / 60).ceil()})}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600),
+            ),
+          ),
         AsyncButton(
+          color: AppColors.accent,
+          textColor: AppColors.ink,
           label: quote == null
               ? t('Заказать')
               : '${s.scheduledAt != null ? t('Заказать на {p0}', {'p0': hhmm(s.scheduledAt!)}) : t('Заказать')} · '
@@ -271,7 +301,8 @@ class _AddressTile extends StatelessWidget {
   final bool muted;
   final VoidCallback onTap;
   final Widget? trailing;
-  const _AddressTile({required this.dot, required this.text, required this.onTap, this.muted = false, this.trailing});
+  final String? caption;
+  const _AddressTile({required this.dot, required this.text, required this.onTap, this.muted = false, this.trailing, this.caption});
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
@@ -282,9 +313,12 @@ class _AddressTile extends StatelessWidget {
             Container(width: 12, height: 12, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 17, fontWeight: muted ? FontWeight.w400 : FontWeight.w500,
-                      color: muted ? AppColors.muted : AppColors.ink)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                if (caption != null) Text(caption!, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+                Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 16.5, fontWeight: muted ? FontWeight.w400 : FontWeight.w600,
+                        color: muted ? AppColors.muted : AppColors.ink)),
+              ]),
             ),
             if (trailing != null) trailing!,
           ]),
@@ -322,7 +356,10 @@ class _TariffCard extends StatelessWidget {
             Row(children: [
               Icon(_icon, size: 26),
               const Spacer(),
-              if (quote.etaMin != null) Text(t('{p0} мин', {'p0': quote.etaMin}), style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+              if (selected)
+                const CircleAvatar(radius: 10, backgroundColor: AppColors.accent, child: Icon(Icons.check, size: 14, color: AppColors.ink))
+              else if (quote.etaMin != null)
+                Text(t('{p0} мин', {'p0': quote.etaMin}), style: const TextStyle(fontSize: 12, color: AppColors.muted)),
             ]),
             const Spacer(),
             Text(quote.name, style: const TextStyle(fontWeight: FontWeight.w500)),
@@ -360,4 +397,21 @@ class _Chip extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// «г. Бухара: 15 000 сум · за пределами зоны 2,6 км: +5 200 сум» (SuperTaxi, FR-029).
+class _ZoneBreakdown extends StatelessWidget {
+  final PriceBreakdown b;
+  const _ZoneBreakdown({required this.b});
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = <String>[
+      '${b.zoneName ?? t('Вне ценовых зон')}: ${sum(b.zoneFare)}',
+      if (b.outsideKm > 0)
+        t('за пределами зоны {km} км: +{sum}', {'km': b.outsideKm.toStringAsFixed(1), 'sum': sum(b.outsideAmount)}),
+      if (b.nightCoef > 1) t('ночной тариф ×{k}', {'k': b.nightCoef}),
+    ];
+    return Text(parts.join(' · '), style: const TextStyle(color: AppColors.muted, fontSize: 13));
+  }
 }

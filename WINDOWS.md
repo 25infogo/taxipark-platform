@@ -27,6 +27,15 @@
 3. `start-windows.bat` — контейнеры пересоберутся, новые таблицы (межгород и линии) создадутся автоматически при старте API. Данные сохраняются.
 4. Демо-данные загружаются только один раз. Чтобы увидеть новые демо-рейсы и линии, выполните `reset-windows.bat` (удалит все данные), затем `start-windows.bat` и нажмите `Y`.
 
+### Адрес сервера для телефонов
+
+Телефоны (SMS-шлюз, приложения водителя и клиента) подключаются не к `localhost`, а к IP-адресу этого компьютера в Wi-Fi сети.
+`start-windows.bat` сам подставляет его в `backend\.env` (`PUBLIC_URL=http://192.168.x.x:3000`), если там был `localhost`.
+Если IP компьютера поменялся — исправьте `PUBLIC_URL` вручную (IP — команда `ipconfig`, строка «IPv4-адрес») и перезапустите `start-windows.bat`.
+Телефоны не подключаются — откройте входящий порт 3000 в брандмауэре Windows (PowerShell от администратора):
+`New-NetFirewallRule -DisplayName "SuperTaxi 3000" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow`.
+В окне QR-кода SMS-шлюза адрес можно поправить прямо в панели.
+
 ## 3. Вход
 
 | Что | Адрес |
@@ -92,3 +101,11 @@ flutter run --dart-define=API_URL=http://10.0.2.2:3000
 - **Порт 8080/3000/5432 занят** — измените левую часть в `docker-compose.yml` (например `"8081:80"`).
 - **Ошибка WSL при запуске Docker** — `wsl --update` в PowerShell от администратора, перезагрузка.
 - **Сборка прервалась из-за сети** — повторно запустите `start-windows.bat`, загрузка продолжится.
+
+## Домен (например, supertaxiuz.uz) через Cloudflare Tunnel
+
+Если домен подключён к Cloudflare, сервер на этом компьютере можно открыть в интернете по HTTPS без белого IP
+и проброса портов: создайте туннель в Cloudflare (Networking → Tunnels → Create Tunnel), скопируйте токен и
+запустите `connect-domain-windows.bat`. Он установит `cloudflared` службой Windows, пропишет `PUBLIC_URL=https://домен`
+в `backend\.env`, заменит пример `JWT_SECRET` на случайный ключ и перезапустит сервер. Затем в туннеле добавьте
+маршрут Published application: домен → `HTTP localhost:8080`. Подробно — PDF «SuperTaxi — подключение домена».

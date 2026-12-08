@@ -38,11 +38,17 @@ class Api(private val prefs: Prefs) {
     }
 }
 
-data class SmsJob(val id: String, val phone: String, val text: String, val simSlot: Int?) {
+/** Задание на отправку. kind: OTP — код входа, NOTICE — уведомление, TEST — проверка из панели (сервер 2026-12+). */
+data class SmsJob(val id: String, val phone: String, val text: String, val simSlot: Int?, val kind: String = "NOTICE") {
+    /** Отправка с этого телефона кнопкой «Проверить SMS» — без отчёта серверу. */
+    val local get() = id.startsWith(LOCAL_PREFIX)
+
     companion object {
+        const val LOCAL_PREFIX = "local-"
         fun from(j: JSONObject) = SmsJob(
             j.getString("id"), j.getString("phone"), j.getString("text"),
             if (j.isNull("simSlot") || !j.has("simSlot")) null else j.getInt("simSlot"),
+            j.optString("kind", "NOTICE").ifBlank { "NOTICE" },
         )
     }
 }

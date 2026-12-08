@@ -219,7 +219,7 @@ async function main() {
   await call('POST', '/admin/broadcasts', { audience: 'ONLINE_DRIVERS', title: 'Высокий спрос', text: 'В районе ж/д вокзала много заказов, коэффициент ×1.4' }, A);
   await call('POST', `/admin/clients/${clients[2].me.id}/bonus`, { amount: 10000, comment: 'Компенсация за ожидание' }, A);
 
-  // ---------------- межгород и городские линии («TaxiPark Маршрут»)
+  // ---------------- межгород и городские линии («SuperTaxi Маршрут»)
   const dirs = await call('GET', '/admin/routes/directions', undefined, A);
   const bt = dirs.find((d: any) => d.fromCity === 'Бухара' && d.toCity === 'Ташкент');
   const tb = dirs.find((d: any) => d.fromCity === 'Ташкент' && d.toCity === 'Бухара');
@@ -337,9 +337,9 @@ async function main() {
   await call('PUT', '/admin/settings', { smsProvider: 'gateway' }, A);
   for (let i = 0; i < 6; i++) await call('POST', '/auth/otp/request', { phone: `+99893${String(4420010 + i * 37)}` }).catch(() => null);
   const notices = [
-    ['+998934420047', 'TaxiPark: к вам едет Белый Chevrolet Cobalt, 80 A 415 BA. Подача ~4 мин. Водитель Шерзод +998934410000'],
-    ['+998934420121', 'TaxiPark: к вам едет Серый Chevrolet Gentra, 80 B 217 CA. Подача ~6 мин. Водитель Бахтиёр +998934410137'],
-    ['+998934420158', 'TaxiPark: вас ожидает Чёрный Chevrolet Malibu, 80 C 777 AA. Водитель Азиз +998934410274'],
+    ['+998934420047', 'SuperTaxi: к вам едет Белый Chevrolet Cobalt, 80 A 415 BA. Подача ~4 мин. Водитель Шерзод +998934410000'],
+    ['+998934420121', 'SuperTaxi: к вам едет Серый Chevrolet Gentra, 80 B 217 CA. Подача ~6 мин. Водитель Бахтиёр +998934410137'],
+    ['+998934420158', 'SuperTaxi: вас ожидает Чёрный Chevrolet Malibu, 80 C 777 AA. Водитель Азиз +998934410274'],
   ];
   for (const [ph, text] of notices) await call('POST', '/admin/sms/test', { phone: ph, text }, A);
   for (let i = 0; i < 3; i++) { await gwTick(); await sleep(500); }

@@ -2,7 +2,7 @@
 //
 // Как устроено:
 //   1. Оператор в панели («SMS-шлюз» → «Добавить телефон») получает QR-код с адресом сервера и токеном.
-//   2. Приложение «TaxiPark SMS-шлюз» на телефоне сканирует QR, держит соединение Socket.IO (auth.gatewayToken)
+//   2. Приложение «SuperTaxi SMS-шлюз» на телефоне сканирует QR, держит соединение Socket.IO (auth.gatewayToken)
 //      и раз в 30 с присылает состояние (батарея, сигнал, оператор). Если сокет недоступен — забирает задания HTTP-опросом.
 //   3. Сообщение ставится в очередь (QUEUED) → выбирается телефон на связи с наименьшей нагрузкой за минуту →
 //      SENDING + событие sms:send в комнату smsgw:<id> → телефон отправляет через SmsManager и сообщает SENT/DELIVERED/FAILED.
@@ -141,7 +141,7 @@ export class SmsGatewayService implements OnModuleInit {
         const gw = await this.pick(gws, m.gatewayId);
         if (!gw) break; // все упёрлись в лимит в минуту — продолжим на следующем такте
         await this.assign(m, gw);
-        this.rt.server?.to(`smsgw:${gw.id}`).emit('sms:send', { id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot });
+        this.rt.server?.to(`smsgw:${gw.id}`).emit('sms:send', { id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot, kind: m.kind });
       }
     } finally { this.pumping = false; await unlock(); }
   }
@@ -181,7 +181,7 @@ export class SmsGatewayService implements OnModuleInit {
         .orderBy(sql`case ${smsMessages.kind} when 'OTP' then 0 else 1 end`, asc(smsMessages.createdAt)).limit(Math.min(free, 10));
       for (const m of rows) await this.assign(m, gw);
     } finally { await unlock(); }
-    return { messages: rows.map((m) => ({ id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot })) };
+    return { messages: rows.map((m) => ({ id: m.id, phone: m.phone, text: m.text, simSlot: gw.simSlot, kind: m.kind })) };
   }
 
   async report(gw: typeof smsGateways.$inferSelect, dto: ReportDto) {

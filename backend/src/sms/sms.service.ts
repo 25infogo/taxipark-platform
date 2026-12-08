@@ -28,7 +28,7 @@ export class SmsService {
   /** Текст SMS с кодом подтверждения (настраивается в панели, {code} — место для кода). */
   async otpText(code: string) {
     const s = await this.settings.get();
-    return (s.smsOtpText || 'TaxiPark: kod {code}').replace('{code}', code);
+    return (s.smsOtpText || 'SuperTaxi: kod {code}').replace('{code}', code);
   }
 
   async send(phone: string, text: string, opts: { kind?: SmsKind; ttlSec?: number } = {}) {
@@ -60,7 +60,7 @@ export class SmsTestController {
   constructor(private sms: SmsService) {}
   @Post('admin/sms/test') @Auth('ADMIN')
   async test(@Body() dto: TestDto) {
-    await this.sms.send(dto.phone, dto.text?.trim() || 'TaxiPark: proverka SMS-shlyuza', { kind: 'TEST', ttlSec: 600 });
+    await this.sms.send(dto.phone, dto.text?.trim() || 'SuperTaxi: proverka SMS-shlyuza', { kind: 'TEST', ttlSec: 600 });
     return { ok: true, provider: await this.sms.provider() };
   }
 }

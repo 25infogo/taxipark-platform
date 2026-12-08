@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
 import 'dotenv/config';
 
 const API = process.env.API_URL ?? 'http://localhost:3000';
-const TOKEN = '7712345678:AAFtestTokenForTaxiParkBotVerification01';
+const TOKEN = '7712345678:AAFtestTokenForSuperTaxiBotVerification01';
 let failures = 0, passed = 0;
 const ok = (c: any, m: string) => { console.log(`${c ? '  ✓' : '  ✗'} ${m}`); c ? passed++ : failures++; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,7 +26,7 @@ const mock = http.createServer((req, res) => {
     try { body = JSON.parse(data || '{}'); } catch { body = {}; }
     calls.push({ method, body, raw: req.headers['content-type']?.includes('multipart') ? data : undefined });
     switch (method) {
-      case 'getMe': return send({ ok: true, result: { id: 7712345678, is_bot: true, first_name: 'TaxiPark Водитель', username: 'taxipark_test_bot' } });
+      case 'getMe': return send({ ok: true, result: { id: 7712345678, is_bot: true, first_name: 'SuperTaxi Водитель', username: 'taxipark_test_bot' } });
       case 'setWebhook': webhook = body.url; return send({ ok: true, result: true });
       case 'deleteWebhook': webhook = ''; return send({ ok: true, result: true });
       case 'getWebhookInfo': return send({ ok: true, result: { url: webhook, pending_update_count: 0 } });
@@ -54,6 +54,8 @@ const sent = (pred: (c: any) => boolean) => calls.some(pred);
 async function main() {
   await new Promise<void>((r) => mock.listen(3999, r));
   const A = (await call('POST', '/auth/login', { phone: '+998900000000', password: 'admin12345' })).accessToken;
+  // коды входа в ответе API — только с SMS-провайдером console (e2e-sms мог переключить шлюз)
+  await call('PUT', '/admin/settings', { smsProvider: 'console' }, A);
   const as = io(API, { auth: { token: A }, transports: ['websocket'] });
   const chatEvents: any[] = [];
   as.on('telegram:chat', (c) => chatEvents.push(c));
@@ -76,12 +78,12 @@ async function main() {
   ok(saved.connected && saved.webhook?.url === wh.body.url, 'статус в панели: подключён, адрес вебхука совпадает');
 
   console.log('\n2. Группа водителей');
-  await hook({ my_chat_member: { chat: { id: -1009988776655, title: 'Водители TaxiPark', type: 'supergroup' },
+  await hook({ my_chat_member: { chat: { id: -1009988776655, title: 'Водители SuperTaxi', type: 'supergroup' },
     new_chat_member: { status: 'administrator' } } });
   await sleep(300);
   const st2 = await call('GET', '/admin/telegram', undefined, A);
   ok(st2.chats.some((c: any) => c.id === '-1009988776655' && c.status === 'administrator'), 'бота добавили в группу — она появилась в панели');
-  ok(chatEvents.some((c) => c.title === 'Водители TaxiPark'), 'оператор получил уведомление в реальном времени');
+  ok(chatEvents.some((c) => c.title === 'Водители SuperTaxi'), 'оператор получил уведомление в реальном времени');
   await call('PUT', '/admin/settings', { telegramDriversGroupId: '-1009988776655' }, A);
   await call('POST', '/admin/telegram/test', { chatId: '-1009988776655' }, A);
   ok(sent((c) => c.method === 'sendMessage' && c.body.chat_id === '-1009988776655'), 'проверочное сообщение отправлено в группу');

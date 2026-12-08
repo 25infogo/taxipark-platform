@@ -5,6 +5,49 @@ import QRCode from 'qrcode';
 import { api, auth, fmt, realtime } from '../api';
 import { Card, Stat, useAsync, useToast } from '../ui';
 
+const APP_NAMES: Record<string, string> = { client: 'Клиент', driver: 'Водитель', route: 'Маршрут', operator: 'Оператор', gateway: 'SMS-шлюз' };
+
+/** Сборки из ветки apk-builds на GitHub: сервер забирает их сам раз в час или по кнопке. */
+function GithubCard({ onDone }: { onDone: () => void }) {
+  const toast = useToast();
+  const { data: st, reload } = useAsync(() => api('/admin/apps/github'), []);
+  const [busy, setBusy] = useState(false);
+  const sync = async () => {
+    setBusy(true);
+    try {
+      const r = await api('/admin/apps/github/sync', { method: 'POST' });
+      if (r.error) toast.err(r.error);
+      else toast.ok(r.published.length ? `Опубликовано: ${r.published.map((a: string) => APP_NAMES[a] ?? a).join(', ')} (версия ${r.version})` : 'Новых сборок нет — на сервере последние версии');
+      reload(); onDone();
+    } catch (e) { toast.err(e); } finally { setBusy(false); }
+  };
+  const last = st?.last;
+  return (
+    <Card title="Сборки с GitHub">
+      {toast.node}
+      {!st?.configured ? (
+        <p className="muted">
+          Чтобы сервер сам забирал новые приложения после сборки «Mobile release», впишите в <code>backend/.env</code> строку
+          <code> GITHUB_TOKEN=…</code> (GitHub → Settings → Developer settings → Fine-grained tokens → репозиторий taxipark-platform →
+          Contents: Read-only) и перезапустите сервер.
+        </p>
+      ) : (
+        <>
+          <p>Репозиторий <b>{st.repo}</b>, ветка <b>{st.branch}</b>. Проверка новых сборок — раз в час.</p>
+          {last && (
+            <p className={last.error ? 'neg' : 'muted'}>
+              Последняя проверка {fmt.dt(last.at)}{last.version ? ` · сборка ${last.build}, версия ${last.version}` : ''}
+              {last.published?.length ? ` · опубликовано: ${last.published.map((a: string) => APP_NAMES[a] ?? a).join(', ')}` : ''}
+              {last.error ? ` · ошибка: ${last.error}` : ''}
+            </p>
+          )}
+          <button disabled={busy} onClick={sync}>{busy ? 'Загрузка… (большие APK — до пары минут)' : 'Получить новые сборки сейчас'}</button>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function Apps() {
   const toast = useToast();
   const { data: rel, reload } = useAsync(() => api<any[]>('/admin/apps/releases'), []);
@@ -45,19 +88,19 @@ export function Apps() {
         {stat(ad?.client?.android, 'Клиент · Android')}{stat(ad?.client?.ios, 'Клиент · iPhone')}
       </div>
       <div className="two">
-        <Card title="Раздать приложение водителям">
+        <Card title="Раздать приложения">
           <p>Страница скачивания: <a href={ad?.downloadPage} target="_blank" rel="noreferrer"><b>{ad?.downloadPage}</b></a></p>
           <div className="actions">
             <button className="secondary" onClick={() => { navigator.clipboard.writeText(ad?.downloadPage ?? ''); toast.ok('Ссылка скопирована'); }}>Копировать ссылку</button>
             <a className="btn-link" href={qr} download="taxipark-qr.png">Скачать QR</a>
           </div>
           {qr && <img src={qr} alt="QR" style={{ marginTop: 12, borderRadius: 12 }} />}
-          <p className="muted">QR можно распечатать в офисе парка. Android: при установке APK водитель разрешает «Установку из этого источника». Дальше приложение обновляется само по кнопке «Обновить».</p>
+          <p className="muted">На странице приложения разделены по категориям: пассажирам, водителям, сотрудникам парка (оператор, SMS-шлюз). QR можно распечатать в офисе парка. Android: при установке APK водитель разрешает «Установку из этого источника». Дальше приложение обновляется само по кнопке «Обновить».</p>
         </Card>
         <Card title="Опубликовать новую версию">
           <div className="form">
             <div className="actions" style={{ marginTop: 0 }}>
-              <select value={f.app} onChange={(e) => setF({ ...f, app: e.target.value })}><option value="driver">Водитель</option><option value="route">Маршрут (межгород и линии)</option><option value="client">Клиент</option></select>
+              <select value={f.app} onChange={(e) => setF({ ...f, app: e.target.value })}><option value="driver">Водитель</option><option value="route">Маршрут (межгород и линии)</option><option value="client">Клиент</option><option value="operator">Оператор</option><option value="gateway">SMS-шлюз</option></select>
               <select value={f.platform} onChange={(e) => setF({ ...f, platform: e.target.value })}><option value="android">Android (APK)</option><option value="ios">iPhone</option></select>
             </div>
             <div className="actions" style={{ marginTop: 0 }}>
@@ -74,12 +117,13 @@ export function Apps() {
           </div>
         </Card>
       </div>
+      <GithubCard onDone={() => { reload(); reloadAd(); }} />
       <Card title="Версии">
         <table>
           <thead><tr><th>Приложение</th><th>Версия</th><th>Мин. сборка</th><th>Размер</th><th>Опубликована</th><th>Telegram</th><th /></tr></thead>
           <tbody>{(rel ?? []).map((r) => (
             <tr key={r.id}>
-              <td>{r.app === 'driver' ? 'Водитель' : r.app === 'route' ? 'Маршрут' : 'Клиент'} · {r.platform}</td>
+              <td>{APP_NAMES[r.app] ?? r.app} · {r.platform}</td>
               <td><b>{r.version}</b> ({r.build}){r.changelog && <div className="muted">{r.changelog}</div>}</td>
               <td className={r.minBuild >= r.build ? 'neg' : ''}>{r.minBuild}{r.minBuild >= r.build && ' · обязательная'}</td>
               <td>{r.size ? `${(r.size / 1048576).toFixed(1)} МБ` : '—'}</td>
@@ -87,7 +131,7 @@ export function Apps() {
               <td>{r.telegramSentAt ? fmt.dt(r.telegramSentAt) : '—'}</td>
               <td><div className="actions" style={{ marginTop: 0 }}>
                 {r.url && <a className="btn-link" href={r.url}>Скачать</a>}
-                <button className="secondary" onClick={() => tg(r.id)}>В Telegram</button>
+                {['client', 'driver', 'route'].includes(r.app) && <button className="secondary" onClick={() => tg(r.id)}>В Telegram</button>}
                 {r.minBuild < r.build && <button className="danger" onClick={() => force(r)}>Сделать обязательной</button>}
               </div></td>
             </tr>

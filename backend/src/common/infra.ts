@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS = {
   searchRadiiM: [1500, 3000, 5000, 8000],  // поэтапное расширение радиуса поиска
   offerTimeoutSec: 15,                      // время на принятие заказа водителем
   maxSearchSec: 240,                         // общий лимит поиска
+  broadcastRadiusM: 0,                       // режим «Всем сразу»: радиус от точки подачи, 0 — все водители на линии
   driversPerRound: 1,                        // сколько водителям одновременно отправлять предложение
   preorderLeadMin: 20,                       // за сколько минут до времени предзаказа начинать поиск
   cashbackPercent: 3,                        // кэшбэк бонусами за оплату картой
@@ -49,7 +50,7 @@ export const DEFAULT_SETTINGS = {
   clientFreeCancelSec: 120,                  // бесплатная отмена клиентом после назначения
   driverLocationStaleSec: 60,                // водитель без координат дольше — не участвует в поиске
   // --- v2: режим приёма заказов и приоритеты
-  dispatchMode: 'AUTO' as 'AUTO' | 'AIR' | 'HYBRID', // AUTO — система предлагает; AIR — водители берут из эфира; HYBRID — оба
+  dispatchMode: 'AUTO' as 'AUTO' | 'AIR' | 'HYBRID' | 'ALL', // AUTO — система предлагает; AIR — водители берут из эфира; HYBRID — оба; ALL — всем на линии сразу
   airDelaySec: 30,                           // в режиме HYBRID заказ попадает в эфир, если не разобран за N секунд
   airRadiusM: 8000,                          // радиус эфира вокруг водителя
   priorityWeight: 0.5,                       // приоритет 100 «сокращает» расстояние до клиента на 50%
@@ -67,7 +68,7 @@ export const DEFAULT_SETTINGS = {
   autoSendReleases: true,                    // новую версию водительского APK сразу отправлять в группу
   requireDocs: false,                        // не выпускать на линию без одобренных фото документов
   // --- карты: yandex (MapKit / JS API 2.1) или google (Maps SDK / Maps JS + Routes, Places, Geocoding через сервер)
-  mapProvider: 'yandex',
+  mapProvider: 'osm',                          // SuperTaxi: OpenStreetMap со своими серверами — по умолчанию
   yandexJsKey: '',                            // ключ «JavaScript API и HTTP Геокодер» для админ-панели ('' — YANDEX_JS_KEY из .env)
   googleJsKey: '',                            // браузерный ключ Google Maps JavaScript API (ограничьте по домену панели)
   googleTraffic: false,                       // маршруты Google с учётом пробок (SKU Pro — дороже)
@@ -75,15 +76,34 @@ export const DEFAULT_SETTINGS = {
   // --- SMS
   smsProvider: '',                            // '' — из SMS_PROVIDER; gateway — свои телефоны; eskiz; console
   smsFallbackEskiz: false,                    // если телефоны недоступны или не смогли отправить — отправить через Eskiz
-  smsOtpText: 'TaxiPark: kod podtverzhdeniya {code}. Nikomu ne soobshchayte.',
+  smsOtpText: 'SuperTaxi: kod podtverzhdeniya {code}. Nikomu ne soobshchayte.',
   smsOnAssign: true,                          // SMS клиенту, когда водитель взял заказ
-  smsAssignText: 'TaxiPark: к вам едет {car}, {plate}. Подача ~{eta} мин. Водитель {driver} {driverPhone} {link}',
+  smsAssignText: 'SuperTaxi: к вам едет {car}, {plate}. Подача ~{eta} мин. Водитель {driver} {driverPhone} {link}',
   smsOnArrive: false,                         // SMS клиенту, когда водитель на месте
-  smsArriveText: 'TaxiPark: вас ожидает {car}, {plate}. Водитель {driver} {driverPhone}',
+  smsArriveText: 'SuperTaxi: вас ожидает {car}, {plate}. Водитель {driver} {driverPhone}',
   // --- лицензия на такси
   lineMinSeats: 7,                          // городские линии — только машины с таким числом пассажирских мест и больше
   requireTaxiLicense: true,                  // не выпускать на линию без действующей лицензии, подтверждённой оператором
   taxiLicenseWarnDays: 14,                   // предупреждать водителя за N дней до окончания срока
+  // --- SuperTaxi 001
+  pricingMode: 'METER' as 'METER' | 'ZONE',  // METER — по счётчику (v2); ZONE — фиксированная цена ценовой зоны
+  priceRoundTo: 100,                          // шаг округления цены, сум (для режима ZONE рекомендовано 500)
+  noDriversAlertSec: 180,                     // без водителя дольше — сигнал оператору (поиск продолжается)
+  noDriversAutoCancelSec: 600,                // после сигнала без назначения — автоотмена с уведомлением клиента (0 — выкл.: старое поведение NO_DRIVERS)
+  supportPhone: '',                          // телефон диспетчерской для SMS клиентам ({phone}); пусто — фраза со звонком убирается
+  smsNoDriversText: 'SuperTaxi: свободных машин рядом нет, заказ №{number} отменён. Попробуйте позже или позвоните {phone}',
+  autoSyncApps: true,                         // раз в час забирать новые APK из ветки apk-builds на GitHub (нужен GITHUB_TOKEN)
+  // --- «Рация» (003-driver-radio)
+  radioEnabled: true,                         // голосовая связь оператора и водителей
+  radioDriversToAll: false,                   // водители могут говорить в общий эфир (иначе — только диспетчеру)
+  radioMaxSec: 60,                            // максимальная длина сообщения, сек
+  radioRetentionDays: 7,                      // сколько дней хранить записи
+  tilesUrl: '/tiles/{z}/{x}/{y}.mvt',
+  // временная подложка, пока свои карты не установлены (Windows, новый сервер); пусто — без подложки.
+  // tile.openstreetmap.org — только для небольшой нагрузки и с подписью OSM; для работы парка ставьте свои карты.
+  fallbackTilesUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',         // векторные плитки со своего сервера (Protomaps)
+  requireStaffTotp: false,                    // администратор обязан включить двухфакторный вход
+  zoneSurge: false,                           // повышающий коэффициент спроса в режиме ценовых зон (по умолчанию выключен)
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

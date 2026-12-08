@@ -61,6 +61,8 @@ const TO = { address: 'ул. Мустакиллик, 50', lat: 39.7600, lng: 64.
 async function main() {
   console.log('\n1. Авторизация');
   const admin = await call('POST', '/auth/login', { phone: '+998900000000', password: 'admin12345' });
+  // тест рассчитан на стандартный допуск: лицензия обязательна (другие тесты могли её выключить)
+  await call('PUT', '/admin/settings', { requireTaxiLicense: true, requireDocs: false }, admin.accessToken);
   ok(admin.accessToken && admin.role === 'ADMIN', 'админ вошёл по паролю');
   const client = await login(`+99891${rnd().slice(0, 7)}`, 'CLIENT');
   ok(client.isNew, 'новый клиент зарегистрирован по SMS-коду');
@@ -74,7 +76,7 @@ async function main() {
   catch (e: any) { ok(e.status === 403, 'без анкеты выйти на линию нельзя'); }
   driver = await call('POST', '/driver/register', {
     name: 'Алишер Каримов', licenseNumber: 'AA1234567',
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 A ${rnd().slice(0, 3)} BA`, year: 2021 },
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 A ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 },
   }, driver.accessToken);
   const me = await call('GET', '/me', undefined, driver.accessToken);
   ok(me.driver?.status === 'PENDING', 'анкета подана, статус PENDING');
@@ -200,7 +202,7 @@ async function main() {
   catch (e: any) { ok(e.status === 400, 'повторно оценить нельзя'); }
 
   console.log('\n10. Отказ водителя → заказ уходит в NO_DRIVERS; отмена клиентом');
-  await call('PUT', '/admin/settings', { maxSearchSec: 8 }, admin.accessToken);
+  await call('PUT', '/admin/settings', { maxSearchSec: 8, noDriversAutoCancelSec: 0 }, admin.accessToken);
   ds.s.emit('driver:location', { lat: 39.7760, lng: 64.4300 }); await sleep(300);
   const o2 = await call('POST', '/orders', { from: FROM, to: TO, tariffId: eco.tariffId, paymentMethod: 'CASH' }, client.accessToken);
   await ds.wait('offer:new', (d) => d.order.id === o2.id);
@@ -213,7 +215,7 @@ async function main() {
   ok(true, 'диспетчер вручную назначил водителя');
   const c2 = await call('POST', `/orders/${o2.id}/cancel`, { reason: 'Передумал' }, client.accessToken);
   ok(c2.status === 'CANCELLED' && !c2.toPay, 'клиент отменил (наличные — без штрафа)');
-  await call('PUT', '/admin/settings', { maxSearchSec: 240 }, admin.accessToken);
+  await call('PUT', '/admin/settings', { maxSearchSec: 240, noDriversAutoCancelSec: 600 }, admin.accessToken);
   const st = online.length; void st;
 
   console.log('\n11. Предзаказ');

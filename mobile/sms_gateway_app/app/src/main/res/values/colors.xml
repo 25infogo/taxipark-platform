@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="accent">#FFD400</color>
-    <color name="ink">#21201F</color>
-    <color name="ok">#2E9E44</color>
-    <color name="danger">#E5402F</color>
+    <!-- фирменная палитра SuperTaxi (как в приложении водителя) -->
+    <color name="bg">#0E1116</color>
+    <color name="card">#1A1F27</color>
+    <color name="line">#2A313C</color>
+    <color name="text">#FFFFFF</color>
+    <color name="muted">#8A8F98</color>
+    <color name="accent">#FFC400</color>
+    <color name="ok">#22C55E</color>
+    <color name="warn">#F59E0B</color>
+    <color name="danger">#EF4444</color>
+    <color name="info">#3B82F6</color>
+    <color name="ink">#16181D</color>
 </resources>
