@@ -13,7 +13,7 @@ class MapPickScreen extends StatefulWidget {
 class _MapPickScreenState extends State<MapPickScreen> {
   late double _lat = widget.start?.lat ?? AppConfig.defaultLat;
   late double _lng = widget.start?.lng ?? AppConfig.defaultLng;
-  String? _address = widget.start?.address;
+  late String? _address = widget.start?.address;
   bool _moving = false;
   int _seq = 0;
 
