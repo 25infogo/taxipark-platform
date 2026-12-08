@@ -36,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     final url = ServerConfig.normalize(_server.text);
-    if (!RegExp(r'^https?://[^\s/]+').hasMatch(url)) return showError(context, t('Адрес сервера: http://192.168.1.5:3000 или https://домен'));
+    if (!RegExp(r'^https?://[^\s/]+').hasMatch(url)) return showError(context, t('Адрес сервера: https://supertaxiuz.uz или http://192.168.1.5:3000'));
     if (ServerConfig.isLocal(url)) {
       // localhost в телефоне — это сам телефон: ищем компьютер с сервером в сети
       await _find();
@@ -90,7 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
               keyboardType: TextInputType.url,
               decoration: InputDecoration(
                 labelText: t('Адрес сервера'),
-                hintText: 'http://192.168.1.5:3000',
+                hintText: 'https://supertaxiuz.uz',
                 prefixIcon: const Icon(Icons.dns_outlined),
                 suffixIcon: IconButton(tooltip: t('Найти автоматически'), icon: const Icon(Icons.wifi_find), onPressed: _finding != null ? null : _find),
               ),

@@ -18,10 +18,28 @@ class ServerConfig {
   static const _key = 'server_url';
   static const ports = [3000, 8080];
 
+  /// Адрес из сборки (--dart-define=API_URL), например https://supertaxiuz.uz.
+  static const buildUrl = String.fromEnvironment('API_URL', defaultValue: 'http://10.0.2.2:3000');
+
   /// Адрес, сохранённый в телефоне, заменяет адрес из сборки. Вызывать до создания Api.
   static Future<void> load() async {
     final saved = (await SharedPreferences.getInstance()).getString(_key);
-    if (saved != null && saved.isNotEmpty) AppConfig.apiUrl = saved;
+    if (saved == null || saved.isEmpty || saved == AppConfig.apiUrl) return;
+    // В телефоне сохранён адрес офисной сети (192.168.x.x), а в сборке — публичный домен https.
+    // В офисном Wi-Fi работает первый, в мобильном интернете — только второй: берём тот, что отвечает.
+    if (isLan(saved) && AppConfig.apiUrl.startsWith('https://')) {
+      const t = Duration(milliseconds: 2500);
+      final ok = await Future.wait([check(saved, timeout: t), check(AppConfig.apiUrl, timeout: t)]);
+      if (ok[0]) AppConfig.apiUrl = saved; // офисная сеть доступна — она быстрее
+      return; // иначе остаётся домен из сборки
+    }
+    AppConfig.apiUrl = saved;
+  }
+
+  /// Адрес в локальной сети (192.168.x.x, 10.x.x.x, 172.16–31.x.x).
+  static bool isLan(String u) {
+    final host = Uri.tryParse(u)?.host ?? '';
+    return _private(host);
   }
 
   /// «192.168.1.5:8080» → «http://192.168.1.5:8080»; убирает «/» и «/api» в конце.
@@ -171,7 +189,7 @@ class _ServerDialogState extends State<_ServerDialog> {
             controller: _ctrl,
             keyboardType: TextInputType.url,
             autocorrect: false,
-            decoration: const InputDecoration(hintText: 'http://192.168.1.5:3000', prefixIcon: Icon(Icons.dns_outlined)),
+            decoration: const InputDecoration(hintText: 'https://supertaxiuz.uz', prefixIcon: Icon(Icons.dns_outlined)),
             onSubmitted: (_) => _save(),
           ),
           const SizedBox(height: 10),
@@ -180,6 +198,12 @@ class _ServerDialogState extends State<_ServerDialog> {
             icon: const Icon(Icons.wifi_find),
             label: Text(t('Найти автоматически')),
           ),
+          if (ServerConfig.buildUrl.startsWith('https://'))
+            TextButton.icon(
+              onPressed: _busy ? null : () { _ctrl.text = ServerConfig.buildUrl; _save(); },
+              icon: const Icon(Icons.public),
+              label: Text('${t('Адрес по умолчанию')}: ${Uri.parse(ServerConfig.buildUrl).host}'),
+            ),
           if (_status != null) ...[
             const SizedBox(height: 10),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
