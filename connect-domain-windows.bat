@@ -21,6 +21,11 @@ echo.
 echo   Вставьте токен туннеля (длинная строка после "service install" на странице туннеля):
 set "TOKEN="
 set /p TOKEN=  Токен: 
+echo %TOKEN%| findstr /R "^[0-9a-f][0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*$" >nul && (
+  echo  [!] Это ID туннеля, а не токен. Токен - длинная строка eyJ... после "service install".
+  pause
+  exit /b 1
+)
 if "%TOKEN%"=="" (
   echo  [!] Токен не введён.
   pause
@@ -54,7 +59,7 @@ if errorlevel 1 (
 echo  [+] Туннель запущен и будет стартовать вместе с Windows.
 
 rem 3. адрес сервера и секрет токенов в backend\.env
-powershell -NoProfile -Command "$f='backend\.env'; $t=[IO.File]::ReadAllText((Resolve-Path $f)); $t=$t -replace '(?m)^PUBLIC_URL=.*$', 'PUBLIC_URL=https://%DOMAIN%'; if ($t -match '(?m)^JWT_SECRET=(local-dev-secret.*|dev-secret|)\s*$') { $b=New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $s=($b|ForEach-Object { $_.ToString('x2') }) -join ''; $t=$t -replace '(?m)^JWT_SECRET=.*$', ('JWT_SECRET='+$s); Write-Output '  [+] Создан новый секретный ключ входа (все пользователи войдут заново)' }; [IO.File]::WriteAllText((Resolve-Path $f), $t)"
+powershell -NoProfile -Command "$f='backend\.env'; $t=[IO.File]::ReadAllText((Resolve-Path $f)); $t=$t -replace '(?m)^PUBLIC_URL=.*$', 'PUBLIC_URL=https://%DOMAIN%'; if ($t -match '(?m)^JWT_SECRET=(local-dev-secret.*|dev-secret|.*замените.*|.{0,31})\r?$') { $b=New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $s=($b|ForEach-Object { $_.ToString('x2') }) -join ''; $t=$t -replace '(?m)^JWT_SECRET=.*$', ('JWT_SECRET='+$s); Write-Output '  [+] Создан новый секретный ключ входа (все пользователи войдут заново)' }; [IO.File]::WriteAllText((Resolve-Path $f), $t)"
 echo  [+] PUBLIC_URL=https://%DOMAIN%
 
 echo  [*] Перезапускаю сервер...
