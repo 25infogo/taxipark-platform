@@ -7,8 +7,8 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   // на публичном сервере (https) без надёжного JWT_SECRET любой сможет подделать токен администратора
   const secret = process.env.JWT_SECRET ?? '';
-  if (/^https:/i.test(process.env.PUBLIC_URL ?? '') && (secret.length < 32 || secret === 'dev-secret')) {
-    throw new Error('JWT_SECRET не задан или слишком короткий (нужно 32+ символа). Запуск на публичном сервере остановлен');
+  if (/^https:/i.test(process.env.PUBLIC_URL ?? '') && (secret.length < 32 || secret === 'dev-secret' || secret.startsWith('local-dev-secret') || /[^\x00-\x7F]/.test(secret))) {
+    throw new Error('JWT_SECRET не задан, слишком короткий или это заглушка из примера (нужна случайная строка 32+ символа: update-windows.bat создаст её сам). Запуск на публичном сервере остановлен');
   }
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   // публичные страницы без префикса: скачивание приложений и ссылка отслеживания поездки
