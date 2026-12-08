@@ -29,7 +29,8 @@
     "e2e:trips": "ts-node scripts/e2e-trips.ts",
     "e2e:admission": "ts-node scripts/e2e-admission.ts",
     "e2e:radio": "ts-node scripts/e2e-radio.ts",
-    "e2e:apps-github": "ts-node scripts/e2e-apps-github.ts"
+    "e2e:apps-github": "ts-node scripts/e2e-apps-github.ts",
+    "e2e:staff-login": "ts-node scripts/e2e-staff-login.ts"
   },
   "keywords": [],
   "author": "",

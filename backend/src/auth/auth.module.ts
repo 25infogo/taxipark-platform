@@ -3,7 +3,7 @@
 // Один и тот же номер может быть и клиентом, и водителем.
 import {
   BadRequestException, Body, ForbiddenException, Controller, Get, HttpException, HttpStatus, Injectable, Module, Patch,
-  Post, UnauthorizedException, Delete, Param, Headers, Ip,
+  Post, UnauthorizedException, Delete, Param, Headers, Ip, ConflictException,
 } from '@nestjs/common';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
@@ -48,6 +48,10 @@ class TotpCodeDto { @Matches(/^\d{6}$/, { message: 'Код — 6 цифр' }) co
 class PasswordChangeDto {
   @IsString() @IsNotEmpty() current: string;
   @IsString() @Length(8, 72, { message: 'Новый пароль — от 8 символов' }) next: string;
+}
+class LoginChangeDto {
+  @Matches(/^\+998\d{9}$/, { message: 'Логин — номер телефона в формате +998XXXXXXXXX' }) phone: string;
+  @IsString() @IsNotEmpty() password: string;
 }
 class UpdateMeDto {
   @IsOptional() @IsString() @MaxLength(60) name?: string;
@@ -301,6 +305,19 @@ class MeController {
     await this.db.update(users).set({ passwordHash: await bcrypt.hash(dto.next, 10) }).where(eq(users.id, u.sub));
     await this.db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.userId, u.sub));
     return { ok: true };
+  }
+
+  /** Сотрудник меняет свой логин (номер телефона для входа в панель). Нужен текущий пароль; прочие входы отзываются. */
+  @Post('login') async changeLogin(@CurrentUser() u: JwtUser, @Body() dto: LoginChangeDto) {
+    if (!['ADMIN', 'DISPATCHER'].includes(u.role)) throw new ForbiddenException('Логин меняют только сотрудники парка');
+    const [me] = await this.db.select({ hash: users.passwordHash, phone: users.phone }).from(users).where(eq(users.id, u.sub));
+    if (!me?.hash || !(await bcrypt.compare(dto.password, me.hash))) throw new BadRequestException('Пароль указан неверно');
+    if (dto.phone === me.phone) throw new BadRequestException('Новый логин совпадает с текущим');
+    const [taken] = await this.db.select({ id: users.id }).from(users).where(eq(users.phone, dto.phone));
+    if (taken) throw new ConflictException('Этот номер уже занят другим пользователем (клиентом, водителем или сотрудником)');
+    await this.db.update(users).set({ phone: dto.phone }).where(eq(users.id, u.sub));
+    await this.db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.userId, u.sub));
+    return { ok: true, phone: dto.phone };
   }
 
   @Patch() async update(@CurrentUser() u: JwtUser, @Body() dto: UpdateMeDto) {

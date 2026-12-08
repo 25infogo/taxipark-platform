@@ -28,6 +28,7 @@ export function Security() {
 
   return (
     <>
+    <LoginCard />
     <PasswordCard />
     <Card title="Двухфакторный вход">
       {toast.node}
@@ -52,6 +53,34 @@ export function Security() {
       )}
     </Card>
     </>
+  );
+}
+
+/** Смена своего логина (номер телефона для входа). После смены панель просит войти заново с новым логином. */
+function LoginCard() {
+  const toast = useToast();
+  const { data: me } = useAsync(() => api<any>('/me'), []);
+  const [f, setF] = useState({ phone: '+998', password: '' });
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const phone = '+' + f.phone.replace(/\D/g, '');
+  const valid = /^\+998\d{9}$/.test(phone);
+  const save = async () => {
+    try {
+      await api('/me/login', { method: 'POST', body: { phone, password: f.password } });
+      toast.ok(`Логин изменён на ${phone}. Входите с новым номером`);
+      setF({ phone: '+998', password: '' });
+    } catch (e) { toast.err(e); }
+  };
+  return (
+    <Card title="Логин для входа">
+      {toast.node}
+      <p className="muted">Текущий логин: <b>{me?.phone ?? '…'}</b>. Логин — номер телефона в формате +998XXXXXXXXX. Заводской +998900000000 лучше заменить своим номером.</p>
+      <div className="form" style={{ maxWidth: 420 }}>
+        <label>Новый логин (телефон)<input inputMode="tel" autoComplete="username" value={f.phone} onChange={set('phone')} /></label>
+        <label>Текущий пароль<input type="password" autoComplete="current-password" value={f.password} onChange={set('password')} /></label>
+        <button disabled={!valid || !f.password} onClick={save}>Сменить логин</button>
+      </div>
+    </Card>
   );
 }
 
