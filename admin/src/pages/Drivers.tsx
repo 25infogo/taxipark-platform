@@ -8,6 +8,8 @@ const STATUS_RU: Record<string, string> = { PENDING: 'На проверке', AP
 const DOCS_RU: Record<string, string> = { PENDING: 'на проверке', APPROVED: 'одобрены', REJECTED: 'есть отклонённые' };
 export const SERVICE_RU: Record<string, string> = { TAXI: 'Такси', INTERCITY: 'Межгород', LINE: 'Линия' };
 const MODE_RU: Record<string, string> = { AUTO: 'авто', AIR: 'эфир', HYBRID: 'авто + эфир' };
+/** Обязательные фото (как на сервере, common/documents.ts) — без них при настройке «только с документами» на линию не выйти. */
+const REQUIRED_DOCS = ['LICENSE_FRONT', 'LICENSE_BACK', 'TECH_PASSPORT_FRONT', 'CAR_FRONT', 'CAR_BACK', 'CAR_LEFT', 'CAR_RIGHT', 'SELFIE'];
 const DOC_RU: Record<string, string> = {
   LICENSE_FRONT: 'ВУ — лицевая', LICENSE_BACK: 'ВУ — оборот', TECH_PASSPORT_FRONT: 'Техпаспорт — лицевая', TECH_PASSPORT_BACK: 'Техпаспорт — оборот',
   CAR_FRONT: 'Авто спереди', CAR_BACK: 'Авто сзади', CAR_LEFT: 'Авто слева', CAR_RIGHT: 'Авто справа', CAR_INTERIOR: 'Салон', SELFIE: 'Селфи', TAXI_LICENSE: 'Лицензия на такси',
@@ -77,6 +79,10 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
   const { data: st } = useAsync(() => api<any>('/admin/settings'), []);
   const lineMin = Number(st?.lineMinSeats ?? 7);
   const lineTooSmall = services.includes('LINE') && seats < lineMin;
+  const approveAll = async () => {
+    try { const r = await api(`/admin/drivers/${driver.id}/documents/approve-all`, { method: 'POST' }); toast.ok(`Документы: ${DOCS_RU[r.docsStatus] ?? 'загружены не все'}`); reloadDocs(); }
+    catch (e) { toast.err(e); }
+  };
   const review = async (id: string, status: 'APPROVED' | 'REJECTED') => {
     const comment = status === 'REJECTED' ? prompt('Причина (увидит водитель)') ?? undefined : undefined;
     try { const r = await api(`/admin/documents/${id}`, { method: 'PATCH', body: { status, comment } }); toast.ok(`Документы: ${DOCS_RU[r.docsStatus]}`); reloadDocs(); }
@@ -162,6 +168,18 @@ function DriverModal({ driver, onClose }: { driver: any; onClose: () => void }) 
         number: driver.taxiLicenseNumber, expiresAt: driver.taxiLicenseExpiresAt, status: driver.taxiLicenseStatus,
         docId: (docs ?? []).find((d) => d.type === 'TAXI_LICENSE')?.id }} />}
       <h4>Документы</h4>
+      {(() => {
+        const missing = REQUIRED_DOCS.filter((t) => !(docs ?? []).some((d) => d.type === t));
+        const toApprove = (docs ?? []).filter((d) => d.type !== 'TAXI_LICENSE' && d.status !== 'APPROVED').length;
+        return (
+          <div className="actions" style={{ marginTop: 0, alignItems: 'center' }}>
+            <span className={missing.length ? 'neg' : 'muted'} style={{ fontSize: 13 }}>
+              {missing.length ? `Не загружены (${missing.length}): ${missing.map((t) => DOC_RU[t]).join(', ')}` : 'Все обязательные фото загружены'}
+            </span>
+            {toApprove > 0 && <button onClick={approveAll}>Одобрить все ({toApprove})</button>}
+          </div>
+        );
+      })()}
       <div className="docs">
         {(docs ?? []).length === 0 && <span className="muted">Фото документов не загружены</span>}
         {(docs ?? []).filter((d) => d.type !== 'TAXI_LICENSE').map((d) => (

@@ -147,6 +147,11 @@ class DriverController {
 
   @Get('profile') profile(@CurrentUser() u: JwtUser) { return this.auth.me(u); }
   @Post('online') online(@CurrentUser() u: JwtUser) { return this.presence.goOnline(this.id(u)); }
+  /** Что мешает выйти на линию (пусто — можно). Приложение показывает это на главном экране. */
+  @Get('admission') async admission(@CurrentUser() u: JwtUser) {
+    const { canGoOnline, blockers, docs } = await this.presence.admission(this.id(u));
+    return { canGoOnline, blockers, docs };
+  }
   @Post('offline') offline(@CurrentUser() u: JwtUser) { return this.presence.goOffline(this.id(u)); }
   @Post('break') setBreak(@CurrentUser() u: JwtUser, @Body() dto: BreakDto) { return this.presence.setBreak(this.id(u), dto.on); }
   /** REST-фолбэк для фоновой геолокации, когда сокет недоступен (iOS в фоне). */

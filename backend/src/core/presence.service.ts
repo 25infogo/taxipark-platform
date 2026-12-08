@@ -10,7 +10,8 @@ import { BadRequestException, ForbiddenException, Injectable, Logger } from '@ne
 import { and, eq, inArray, isNull, like, sql } from 'drizzle-orm';
 import { DB, InjectDb, RedisService, SettingsService } from '../common/infra';
 import { haversineM, isValidCoord } from '../common/geo';
-import { cars, drivers, driverShifts, orders, routePoints, users } from '../db/schema';
+import { cars, driverDocuments, drivers, driverShifts, orders, routePoints, users } from '../db/schema';
+import { DOC_NAMES, REQUIRED_DOCS } from '../common/documents';
 import { LocationSink, RealtimeService } from './realtime';
 import { licenseBlockReason } from '../common/license';
 
@@ -23,21 +24,63 @@ export class PresenceService implements LocationSink {
     @InjectDb() private db: DB, private redis: RedisService, private rt: RealtimeService, private settings: SettingsService,
   ) {}
 
-  async goOnline(driverId: string) {
+  /**
+   * Можно ли водителю выйти на линию, и если нет — что именно мешает, понятным текстом, с подсказкой, куда идти
+   * в приложении (action: documents | license | wallet). Документы проверяются по самим фото, а не по сводному
+   * статусу: видно, какие не загружены, какие на проверке и какие отклонены (с причиной).
+   */
+  async admission(driverId: string) {
     const [d] = await this.db.select().from(drivers).where(eq(drivers.id, driverId));
     const [car] = await this.db.select().from(cars).where(eq(cars.driverId, driverId));
     const s = await this.settings.get();
-    if (!d) throw new ForbiddenException('Профиль водителя не найден');
-    if (d.status !== 'APPROVED') throw new ForbiddenException(d.status === 'PENDING' ? 'Анкета на проверке' : 'Аккаунт заблокирован');
+    const blockers: { code: string; message: string; action: string | null }[] = [];
+    if (!d) return { canGoOnline: false, blockers: [{ code: 'NO_PROFILE', message: 'Профиль водителя не найден', action: null }] };
+    if (d.status !== 'APPROVED')
+      blockers.push({ code: 'PROFILE', message: d.status === 'PENDING' ? 'Анкета на проверке у оператора' : 'Аккаунт заблокирован', action: null });
     if (!(d.services ?? ['TAXI']).includes('TAXI'))
-      throw new ForbiddenException('Вы работаете на межгороде или линии — используйте приложение «SuperTaxi Маршрут»');
-    if (!car || car.classes.length === 0) throw new ForbiddenException('Автомобиль не допущен ни к одному тарифу');
-    if (s.requireDocs && d.docsStatus !== 'APPROVED') throw new ForbiddenException('Загрузите фото документов и дождитесь проверки');
+      blockers.push({ code: 'SERVICE', message: 'Вы работаете на межгороде или линии — используйте приложение «SuperTaxi Маршрут»', action: null });
+    if (!car || car.classes.length === 0) blockers.push({ code: 'CAR', message: 'Автомобиль не допущен ни к одному тарифу — обратитесь к оператору', action: null });
+    let docs: { total: number; approved: number; missing: string[]; pending: string[]; rejected: { type: string; comment: string | null }[] } | null = null;
+    if (s.requireDocs) {
+      const rows = await this.db.select({ type: driverDocuments.type, status: driverDocuments.status, comment: driverDocuments.comment })
+        .from(driverDocuments).where(eq(driverDocuments.driverId, driverId));
+      const by = new Map(rows.map((r) => [r.type as string, r]));
+      docs = { total: REQUIRED_DOCS.length, approved: 0, missing: [], pending: [], rejected: [] };
+      for (const t of REQUIRED_DOCS) {
+        const r = by.get(t);
+        if (!r) docs.missing.push(t);
+        else if (r.status === 'APPROVED') docs.approved++;
+        else if (r.status === 'REJECTED') docs.rejected.push({ type: t, comment: r.comment });
+        else docs.pending.push(t);
+      }
+      const names = (l: string[]) => l.map((t) => DOC_NAMES[t] ?? t).join(', ');
+      if (docs.rejected.length)
+        blockers.push({ code: 'DOCS_REJECTED', action: 'documents',
+          message: `Оператор отклонил фото: ${docs.rejected.map((r) => `${DOC_NAMES[r.type] ?? r.type}${r.comment ? ` (${r.comment})` : ''}`).join(', ')}. Переснимите их в разделе «Документы»` });
+      if (docs.missing.length)
+        blockers.push({ code: 'DOCS_MISSING', action: 'documents',
+          message: `Загрузите фото документов (${docs.total - docs.missing.length} из ${docs.total}): не хватает — ${names(docs.missing)}` });
+      else if (docs.pending.length && !docs.rejected.length)
+        blockers.push({ code: 'DOCS_PENDING', action: null, message: `Документы на проверке у оператора (${docs.pending.length} фото) — после одобрения можно выходить на линию` });
+    }
     if (s.requireTaxiLicense) {
       const reason = licenseBlockReason(d);
-      if (reason) throw new ForbiddenException(reason);
+      if (reason) blockers.push({ code: 'LICENSE', message: reason, action: d.taxiLicenseStatus === 'PENDING' ? null : 'license' });
     }
-    if (d.balance < s.minDriverBalance) throw new ForbiddenException(`Пополните баланс: минимум ${s.minDriverBalance} сум`);
+    if (d.balance < s.minDriverBalance)
+      blockers.push({ code: 'BALANCE', message: `Пополните баланс: минимум ${s.minDriverBalance} сум, сейчас ${d.balance}`, action: 'wallet' });
+    return { canGoOnline: blockers.length === 0, blockers, docs, d, car };
+  }
+
+  async goOnline(driverId: string) {
+    const a = await this.admission(driverId);
+    if (!a.canGoOnline) {
+      const b = a.blockers[0];
+      // текст первой причины — как раньше; код и подсказка — чтобы приложение открыло нужный раздел
+      throw new ForbiddenException({ statusCode: 403, message: b.message, code: b.code, action: b.action, blockers: a.blockers });
+    }
+    const d = a.d!;
+    const car = a.car!;
 
     if (!d.online) {
       await this.db.update(drivers).set({ online: true }).where(eq(drivers.id, driverId));

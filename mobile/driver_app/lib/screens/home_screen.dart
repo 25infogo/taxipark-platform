@@ -11,6 +11,7 @@ import 'menu.dart';
 import 'trips_screen.dart';
 import 'offer_overlay.dart';
 import 'taxi_license_screen.dart';
+import 'documents_screen.dart';
 import 'air_screen.dart';
 import 'radio_screen.dart';
 
@@ -99,7 +100,18 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             if (s.nextOrder != null)
               _Strip(color: AppColors.nightCard, icon: Icons.link,
                   text: t('Следующий заказ: {p0} · {p1}', {'p0': s.nextOrder!.fromAddress, 'p1': sum(s.nextOrder!.estimatedPrice)})),
-            if (o == null && s.license?['blockReason'] != null && !s.online)
+            if (o == null && !s.online && s.blockers.isNotEmpty)
+              for (final b in s.blockers.take(2))
+                GestureDetector(
+                  onTap: b['action'] == null ? null : () => openAdmissionAction(context, '${b['action']}'),
+                  child: _Strip(
+                    color: b['code'] == 'DOCS_PENDING' || b['code'] == 'PROFILE' || (b['code'] == 'LICENSE' && b['action'] == null)
+                        ? const Color(0xFFD97706) : AppColors.danger,
+                    icon: switch ('${b['action']}') { 'documents' => Icons.photo_camera_outlined, 'license' => Icons.verified_outlined, 'wallet' => Icons.account_balance_wallet_outlined, _ => Icons.info_outline },
+                    text: '${b['message']}${b['action'] != null ? ' ›' : ''}',
+                  ),
+                )
+            else if (o == null && s.license?['blockReason'] != null && !s.online)
               GestureDetector(
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TaxiLicenseScreen())),
                 child: _Strip(color: s.license?['status'] == 'PENDING' ? const Color(0xFFD97706) : AppColors.danger,
@@ -333,7 +345,27 @@ class _OnlineSwitchState extends State<_OnlineSwitch> {
           try {
             await (v ? s.goOnline() : s.goOffline());
           } catch (e) {
-            if (context.mounted) showError(context, e);
+            final action = e is ApiException ? e.data?['action'] as String? : null;
+            if (context.mounted && v && e is ApiException && e.status == 403) {
+              // что мешает выйти на линию — с кнопкой, которая ведёт в нужный раздел
+              await showDialog<void>(
+                context: context,
+                builder: (d) => AlertDialog(
+                  title: Text(t('Пока нельзя выйти на линию')),
+                  content: Text(e.message),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(d), child: Text(t('Понятно'))),
+                    if (action != null)
+                      FilledButton(
+                        onPressed: () { Navigator.pop(d); openAdmissionAction(context, action); },
+                        child: Text(switch (action) { 'documents' => t('Открыть документы'), 'license' => t('Открыть лицензию'), 'wallet' => t('Пополнить баланс'), _ => t('Открыть') }),
+                      ),
+                  ],
+                ),
+              );
+            } else if (context.mounted) {
+              showError(context, e);
+            }
           } finally {
             if (mounted) setState(() => _busy = false);
           }
@@ -729,4 +761,17 @@ class _ManeuverBanner extends StatelessWidget {
           ]),
         ),
       );
+}
+
+/// Раздел приложения, где устраняется причина отказа в выходе на линию.
+void openAdmissionAction(BuildContext context, String action) {
+  final Widget? screen = switch (action) {
+    'documents' => const DocumentsScreen(),
+    'license' => const TaxiLicenseScreen(),
+    'wallet' => const EarningsScreen(), // там пополнение баланса
+    _ => null,
+  };
+  if (screen == null) return;
+  final s = context.read<DriverState>();
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen)).then((_) => s.refreshAdmission());
 }

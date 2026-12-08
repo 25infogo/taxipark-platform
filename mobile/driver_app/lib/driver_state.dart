@@ -29,6 +29,8 @@ class DriverState extends ChangeNotifier {
   Map<String, dynamic>? stats;
   /// Лицензия на такси: status, number, expiresAt, daysLeft, comment, blockReason (почему нельзя на линию).
   Map<String, dynamic>? license;
+  /// Что мешает выйти на линию: { canGoOnline, blockers: [{code, message, action}], docs }.
+  Map<String, dynamic>? admission;
   String? notice; // разовое уведомление для экрана (заказ отменён и т. п.)
 
   // ---- v2
@@ -62,7 +64,7 @@ class DriverState extends ChangeNotifier {
       online = driver!['online'] == true;
       rt.connect();
       _listen();
-      await Future.wait([refreshOrder(), refreshStats(), refreshLicense(), loadRadioPrefs()]);
+      await Future.wait([refreshOrder(), refreshStats(), refreshLicense(), refreshAdmission(), loadRadioPrefs()]);
       final o = await api.get('/driver/offer');
       if (o != null) offer = Offer.fromJson(Map<String, dynamic>.from(o));
       if (online) await _startTracking();
@@ -200,10 +202,11 @@ class DriverState extends ChangeNotifier {
         notice = '${t('Выплата')} №${d['number']}: ${_wdStatus(d['status'])}';
         refreshStats();
       }))
-      ..add(rt.on('documents:update').listen((_) async { me = await api.me(); notifyListeners(); }))
+      ..add(rt.on('documents:update').listen((_) async { me = await api.me(); await refreshAdmission(); }))
       ..add(rt.on('license:update').listen((d) async {
         notice = d['message'];
         await refreshLicense();
+        refreshAdmission();
         // при отказе или окончании срока сервер снимает с линии — синхронизируем состояние
         if (d['status'] != 'APPROVED' && d['status'] != 'PENDING' && online) {
           me = await api.me();
@@ -274,6 +277,16 @@ class DriverState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshAdmission() async {
+    try {
+      admission = Map<String, dynamic>.from(await api.get('/driver/admission'));
+      notifyListeners();
+    } catch (_) {/* старый сервер или нет связи — подсказки не будет */}
+  }
+
+  List<Map<String, dynamic>> get blockers =>
+      [for (final b in ((admission?['blockers'] as List?) ?? const [])) Map<String, dynamic>.from(b)];
+
   Future<void> refreshLicense() async {
     try {
       license = Map<String, dynamic>.from(await api.get('/driver/taxi-license'));
@@ -328,6 +341,7 @@ class DriverState extends ChangeNotifier {
       await api.post('/driver/online');
     } catch (_) {
       refreshLicense(); // если причина в лицензии — на главном экране появится подсказка
+      refreshAdmission();
       rethrow;
     }
     online = true;

@@ -12,7 +12,9 @@ import 'i18n.dart';
 class ApiException implements Exception {
   final int? status;
   final String message;
-  ApiException(this.status, this.message);
+  /// Тело ответа сервера с ошибкой — например, code и action у отказа в выходе на линию.
+  final Map<String, dynamic>? data;
+  ApiException(this.status, this.message, [this.data]);
   @override
   String toString() => message;
 }
@@ -125,7 +127,7 @@ class Api {
       } else if (e.response != null) {
         msg = t('Ошибка сервера ({p0})', {'p0': e.response!.statusCode});
       }
-      throw ApiException(e.response?.statusCode, msg);
+      throw ApiException(e.response?.statusCode, msg, data is Map ? Map<String, dynamic>.from(data) : null);
     }
   }
 
