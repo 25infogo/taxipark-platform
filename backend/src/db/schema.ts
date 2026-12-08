@@ -78,6 +78,12 @@ export const users = pgTable('users', {
   referredById: text('referred_by_id'),
   fcmToken: text('fcm_token'),
   blocked: boolean('blocked').notNull().default(false),
+  // блокировка клиента: причина, когда и кем (видно в карточке клиента)
+  blockReason: text('block_reason'),
+  blockedAt: timestamp('blocked_at', { withTimezone: true }),
+  blockedById: text('blocked_by_id'),
+  // заметка операторов о клиенте («просит звонить, а не писать»), видна в карточке и при заказе по телефону
+  operatorNote: text('operator_note'),
   // id аккаунта Telegram (подтверждён при входе через бота «Поделиться номером»)
   telegramId: text('telegram_id').unique(),
   // версия приложения пользователя (заголовки X-App-*): видно, кто не обновился

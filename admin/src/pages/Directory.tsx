@@ -2,6 +2,8 @@
 import { useRef, useState } from 'react';
 import { api, auth, fmt, CLASS_LABEL } from '../api';
 import { BarChart, Card, Stat, useAsync, useToast } from '../ui';
+import { ClientCard } from './ClientCard';
+import { OrderModal } from './Orders';
 
 export function Dashboard() {
   const { data: d, reload } = useAsync(() => api('/admin/dashboard'), []);
@@ -81,6 +83,8 @@ export function Clients() {
   const toast = useToast();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [orderId, setOrderId] = useState<string | null>(null);
   const isAdmin = auth.role === 'ADMIN'; // блокировка — только администратор (сервер проверяет так же)
   const { data, reload } = useAsync(() => api<any[]>('/admin/clients', { query: { search, offset: page * 200 } }), [search, page]);
   const block = async (id: string, blocked: boolean) => {
@@ -104,11 +108,11 @@ export function Clients() {
       <table>
         <thead><tr><th>Клиент</th><th>Заказов</th><th>Последний заказ</th><th>Рейтинг</th><th>Бонусы</th><th>Регистрация</th><th /></tr></thead>
         <tbody>{(data ?? []).map((c) => (
-          <tr key={c.id} style={c.blocked ? { opacity: 0.65 } : undefined}>
+          <tr key={c.id} className="clickable" onClick={() => setOpenId(c.id)} style={c.blocked ? { opacity: 0.65 } : undefined} title={c.blocked && c.blockReason ? `Причина блокировки: ${c.blockReason}` : 'Открыть карточку клиента'}>
             <td>{c.name ?? '—'}{c.blocked && <span className="badge" style={{ background: '#dc2626', marginLeft: 8 }}>заблокирован</span>}<div className="muted">{c.phone}</div></td>
             <td>{c.orders}</td><td>{c.lastOrderAt ? fmt.dt(c.lastOrderAt) : <span className="muted">—</span>}</td><td>★ {c.rating}</td>
             <td>{c.bonusBalance}</td><td>{fmt.dt(c.createdAt)}</td>
-            <td><div className="actions" style={{ marginTop: 0 }}>
+            <td><div className="actions" style={{ marginTop: 0 }} onClick={(e) => e.stopPropagation()}>
               <button className="secondary" onClick={() => bonus(c.id)}>Бонусы</button>
               {isAdmin && <button className={c.blocked ? 'secondary' : 'danger'} onClick={() => block(c.id, !c.blocked)}>{c.blocked ? 'Разблокировать' : 'Заблокировать'}</button>}
             </div></td>
@@ -116,6 +120,8 @@ export function Clients() {
         ))}</tbody>
       </table>
       {!data?.length && <p className="muted">Клиентов не найдено</p>}
+      {openId && !orderId && <ClientCard id={openId} onClose={() => { setOpenId(null); reload(); }} onOpenOrder={setOrderId} />}
+      {orderId && <OrderModal id={orderId} onClose={() => setOrderId(null)} />}
       <div className="pager">
         <button className="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>← Назад</button>
         <span>стр. {page + 1}</span>

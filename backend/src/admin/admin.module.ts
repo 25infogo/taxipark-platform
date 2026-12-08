@@ -24,12 +24,13 @@ import { NoDriversWatch } from '../orders/no-drivers.service';
 import { PushService } from '../notifications/notifications';
 import { PricingZonesController, SurchargesAdminController } from './pricing-zones.controller';
 import {
-  cards, cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
+  bonusTransactions, cards, cars, carClassEnum, drivers, orders, promoCodes, tariffs, users, driverTransactions, CarClass, zones,
 } from '../db/schema';
 
 class OrdersQuery {
   @IsOptional() @IsString() status?: string; // через запятую
   @IsOptional() @IsString() search?: string; // номер заказа или телефон
+  @IsOptional() @IsString() clientId?: string;
   @IsOptional() @IsISO8601() from?: string;
   @IsOptional() @IsISO8601() to?: string;
   @IsOptional() @Type(() => Number) @IsInt() limit?: number;
@@ -103,6 +104,7 @@ class StaffDto {
   @IsIn(['ADMIN', 'DISPATCHER']) role: 'ADMIN' | 'DISPATCHER';
 }
 class BlockDto { @IsBoolean() blocked: boolean; @IsOptional() @IsString() reason?: string; }
+class NoteDto { @IsOptional() @IsString() note?: string; }
 class ModeDto { @IsIn(['AUTO', 'AIR', 'HYBRID', 'ALL']) mode: 'AUTO' | 'AIR' | 'HYBRID' | 'ALL'; }
 class BonusDto { @IsInt() amount: number; @IsOptional() @IsString() comment?: string; }
 class ZoneDto {
@@ -256,6 +258,7 @@ class AdminController {
   async listOrders(@Query() q: OrdersQuery) {
     const conds: SQL[] = [];
     if (q.status) conds.push(inArray(orders.status, q.status.split(',') as any));
+    if (q.clientId) conds.push(eq(orders.clientId, q.clientId));
     if (q.from) conds.push(gte(orders.createdAt, new Date(q.from)));
     if (q.to) conds.push(lte(orders.createdAt, new Date(q.to)));
     const search = q.search?.trim();
@@ -464,7 +467,7 @@ class AdminController {
     }
     return this.db.select({
       id: users.id, phone: users.phone, name: users.name, rating: users.rating, bonusBalance: users.bonusBalance,
-      blocked: users.blocked, createdAt: users.createdAt,
+      blocked: users.blocked, blockReason: users.blockReason, createdAt: users.createdAt,
       // колонки внешней таблицы — с именем таблицы (см. taxi-license.ts): иначе считалось orders.client_id = orders.id → 0
       orders: sql<number>`(select count(*)::int from orders o where o.client_id = "users"."id")`,
       lastOrderAt: sql<string | null>`(select max(o.created_at) from orders o where o.client_id = "users"."id")`,
@@ -476,7 +479,8 @@ class AdminController {
   @Get('clients/lookup')
   async clientLookup(@Query('phone') phone = '') {
     if (!/^\+998\d{9}$/.test(phone)) throw new BadRequestException('Телефон в формате +998XXXXXXXXX');
-    const [u] = await this.db.select({ id: users.id, name: users.name, role: users.role, blocked: users.blocked, rating: users.rating })
+    const [u] = await this.db.select({ id: users.id, name: users.name, role: users.role, blocked: users.blocked, rating: users.rating,
+      blockReason: users.blockReason, operatorNote: users.operatorNote })
       .from(users).where(eq(users.phone, phone));
     if (!u) return { client: null, active: [], recent: [] };
     const [{ total }] = await this.db.select({ total: sql<number>`count(*)::int` }).from(orders).where(eq(orders.clientId, u.id));
@@ -504,10 +508,66 @@ class AdminController {
   }
 
   @Patch('clients/:id') @Auth('ADMIN')
-  async blockClient(@Param('id') id: string, @Body() dto: BlockDto) {
+  async blockClient(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: BlockDto) {
     if (dto.blocked && !(dto.reason && dto.reason.trim().length >= 3)) throw new BadRequestException('Укажите причину блокировки');
-    await this.db.update(users).set({ blocked: dto.blocked }).where(eq(users.id, id));
+    const [row] = await this.db.update(users).set(dto.blocked
+      ? { blocked: true, blockReason: dto.reason!.trim(), blockedAt: new Date(), blockedById: u.sub }
+      : { blocked: false, blockReason: null, blockedAt: null, blockedById: null })
+      .where(and(eq(users.id, id), eq(users.role, 'CLIENT'))).returning({ id: users.id });
+    if (!row) throw new NotFoundException('Клиент не найден');
     return { ok: true };
+  }
+
+  /** Заметка операторов о клиенте — видна в карточке клиента и в форме заказа по телефону. */
+  @Patch('clients/:id/note')
+  async clientNote(@Param('id') id: string, @Body() dto: NoteDto) {
+    const note = dto.note?.trim().slice(0, 500) || null;
+    const [row] = await this.db.update(users).set({ operatorNote: note }).where(and(eq(users.id, id), eq(users.role, 'CLIENT'))).returning({ id: users.id });
+    if (!row) throw new NotFoundException('Клиент не найден');
+    return { ok: true, note };
+  }
+
+  /** Карточка клиента: профиль, блокировка, статистика поездок, частые адреса, последние заказы, бонусы, карты. */
+  @Get('clients/:id')
+  async clientCard(@Param('id') id: string) {
+    const [u] = await this.db.select({
+      id: users.id, phone: users.phone, name: users.name, rating: users.rating, ratingCount: users.ratingCount,
+      bonusBalance: users.bonusBalance, blocked: users.blocked, blockReason: users.blockReason, blockedAt: users.blockedAt,
+      blockedBy: sql<string | null>`(select b.name from users b where b.id = "users"."blocked_by_id")`,
+      operatorNote: users.operatorNote, language: users.language, createdAt: users.createdAt,
+      appVersion: users.appVersion, appPlatform: users.appPlatform, telegram: sql<boolean>`"users"."telegram_id" is not null`,
+    }).from(users).where(and(eq(users.id, id), eq(users.role, 'CLIENT')));
+    if (!u) throw new NotFoundException('Клиент не найден');
+    const [stats] = (await this.db.execute(sql`
+      select count(*)::int as total,
+        count(*) filter (where status = 'COMPLETED')::int as completed,
+        count(*) filter (where status = 'CANCELLED' and cancelled_by = 'CLIENT')::int as "cancelledByClient",
+        count(*) filter (where status = 'CANCELLED' and cancelled_by is distinct from 'CLIENT')::int as "cancelledOther",
+        count(*) filter (where status in ('SEARCHING','ASSIGNED','ARRIVED','IN_PROGRESS','SCHEDULED'))::int as active,
+        coalesce(sum(final_price) filter (where status = 'COMPLETED'), 0)::int as spent,
+        coalesce(round(avg(final_price) filter (where status = 'COMPLETED')), 0)::int as "avgCheck",
+        count(*) filter (where created_by_id is not null)::int as "byOperator",
+        min(created_at) as "firstOrderAt", max(created_at) as "lastOrderAt"
+      from orders where client_id = ${id}`)).rows as any[];
+    const addresses = (await this.db.execute(sql`
+      select address, (array_agg(lat order by at desc))[1] as lat, (array_agg(lng order by at desc))[1] as lng, count(*)::int as n
+      from (select from_address address, from_lat lat, from_lng lng, created_at at from orders where client_id = ${id}
+            union all
+            select to_address, to_lat, to_lng, created_at from orders where client_id = ${id} and to_address is not null and to_lat is not null) t
+      group by address order by n desc, max(at) desc limit 8`)).rows;
+    const dUser = alias(users, 'driver_user');
+    const recentOrders = await this.db.select({
+      id: orders.id, number: orders.number, status: orders.status, createdAt: orders.createdAt, fromAddress: orders.fromAddress,
+      toAddress: orders.toAddress, price: sql<number>`coalesce(${orders.finalPrice}, ${orders.estimatedPrice})`,
+      paymentMethod: orders.paymentMethod, cancelledBy: orders.cancelledBy, driverCallsign: drivers.callsign, driverName: dUser.name,
+      clientRating: orders.clientRating,
+    }).from(orders).leftJoin(drivers, eq(drivers.id, orders.driverId)).leftJoin(dUser, eq(dUser.id, drivers.userId))
+      .where(eq(orders.clientId, id)).orderBy(desc(orders.createdAt)).limit(30);
+    const bonus = await this.db.select({ id: bonusTransactions.id, type: bonusTransactions.type, amount: bonusTransactions.amount,
+      comment: bonusTransactions.comment, createdAt: bonusTransactions.createdAt })
+      .from(bonusTransactions).where(eq(bonusTransactions.userId, id)).orderBy(desc(bonusTransactions.createdAt)).limit(20);
+    const userCards = await this.db.select({ masked: cards.masked }).from(cards).where(eq(cards.userId, id));
+    return { ...u, stats, addresses, orders: recentOrders, bonus, cards: userCards.map((c) => c.masked) };
   }
 
   // ---------------------------------------------------------------- справочники (только ADMIN)

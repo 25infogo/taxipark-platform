@@ -110,7 +110,32 @@ async function main() {
   ok(blocked?.status === 403 && /Клиент заблокирован/.test(blocked.message), 'заказ на заблокированного клиента не создаётся, понятное сообщение');
   const blockedRow = (await call('GET', `/admin/clients?search=${phone.slice(4)}`, undefined, A))[0];
   ok(blockedRow?.blocked === true, 'в списке клиентов видно, что клиент заблокирован');
+  const card = await call('GET', `/admin/clients/${known.client.id}`, undefined, A);
+  ok(card.blocked && card.blockReason === 'тест блокировки' && card.blockedAt && card.blockedBy, 'карточка клиента: причина, когда и кем заблокирован');
   await call('PATCH', `/admin/clients/${known.client.id}`, { blocked: false }, A);
+  const card2 = await call('GET', `/admin/clients/${known.client.id}`, undefined, A);
+  ok(!card2.blocked && card2.blockReason === null, 'после разблокировки причина очищена');
+
+  console.log('\n7. Карточка клиента');
+  ok(card2.stats.total === 3 && card2.stats.cancelledByClient === 1 && card2.stats.byOperator === 2,
+    `статистика: всего ${card2.stats.total}, отменил сам ${card2.stats.cancelledByClient}, через оператора ${card2.stats.byOperator}`);
+  ok(card2.addresses.some((a: any) => a.address === ADDR) && card2.orders.length === 3, 'частые адреса и последние заказы');
+  ok(card2.orders.some((o: any) => o.driverCallsign === mine?.callsign), 'в заказах клиента виден водитель');
+  await call('PATCH', `/admin/clients/${known.client.id}/note`, { note: 'Звонить, не писать' }, A);
+  const lk = await call('GET', `/admin/clients/${known.client.id}`, undefined, A);
+  const lk2 = await call('GET', `/admin/clients/lookup?phone=${encodeURIComponent(phone)}`, undefined, A);
+  ok(lk.operatorNote === 'Звонить, не писать' && lk2.client.operatorNote === 'Звонить, не писать', 'заметка оператора сохраняется и видна при заказе по телефону');
+  const byClient = await call('GET', `/admin/orders?clientId=${known.client.id}`, undefined, A);
+  ok(byClient.length === 3 && byClient.every((o: any) => o.clientPhone === phone), 'список заказов фильтруется по клиенту');
+  const notClient = await fails(call('GET', `/admin/clients/${dId}`, undefined, A));
+  ok(notClient?.status === 404, 'карточка водителя через раздел клиентов не открывается');
+  const opPhone = `+99895${rnd()}`;
+  await call('POST', '/admin/staff', { phone: opPhone, name: 'Оператор Тест', password: 'oper12345', role: 'DISPATCHER' }, A).catch(() => null);
+  const op = await call('POST', '/auth/login', { phone: opPhone, password: 'oper12345' }).catch(() => null);
+  if (op) {
+    ok((await fails(call('PATCH', `/admin/clients/${known.client.id}`, { blocked: true, reason: 'оператор' }, op.accessToken)))?.status === 403, 'оператор не может блокировать клиента');
+    ok((await call('GET', `/admin/clients/${known.client.id}`, undefined, op.accessToken)).id === known.client.id, 'оператор открывает карточку клиента');
+  }
 
   await call('POST', '/driver/offline', {}, d.accessToken).catch(() => null);
   s.close();

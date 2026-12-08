@@ -222,7 +222,8 @@ export function NewOrder({ onClose, phone: initialPhone }: { onClose: () => void
               {lookup.client
                 ? <>{lookup.client.role === 'CLIENT' ? 'Постоянный клиент' : 'Номер сотрудника или водителя'}: <b>{lookup.client.name ?? 'без имени'}</b> · заказов {lookup.client.orders} · ★{lookup.client.rating}</>
                 : <>Новый клиент — будет зарегистрирован при создании заказа</>}
-              {lookup.client?.blocked && <div className="warn danger">Клиент заблокирован — заказ создать нельзя</div>}
+              {lookup.client?.blocked && <div className="warn danger">Клиент заблокирован — заказ создать нельзя{lookup.client.blockReason ? `. Причина: ${lookup.client.blockReason}` : ''}</div>}
+              {lookup.client?.operatorNote && <div className="note">Заметка: {lookup.client.operatorNote}</div>}
               {(lookup.active ?? []).map((a: any) => (
                 <div key={a.id} className="warn">Уже есть заказ №{a.number} ({STATUS[a.status]?.label ?? a.status}) — будет отправлена ещё одна машина</div>
               ))}

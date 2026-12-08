@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, CANCELLED_BY, driverLabel, fmt, payText, realtime, STATUS } from '../api';
 import { Badge, Card, Modal, useAsync, useToast } from '../ui';
 import { NewOrder } from './NewOrder';
+import { ClientCard } from './ClientCard';
 
 
 /** Расстояние по прямой, км — для сортировки водителей при назначении. */
@@ -16,15 +17,17 @@ export function OrderModal({ id, onClose }: { id: string; onClose: () => void })
   const { data: o, reload } = useAsync(() => api(`/admin/orders/${id}`), [id]);
   const { data: online } = useAsync(() => api<any[]>('/admin/drivers/online'), []);
   const [driverId, setDriverId] = useState('');
+  const [clientOpen, setClientOpen] = useState(false);
   const act = async (fn: () => Promise<any>, ok: string) => { try { await fn(); toast.ok(ok); reload(); } catch (e) { toast.err(e); } };
   if (!o) return null;
+  if (clientOpen && o.client?.id) return <ClientCard id={o.client.id} onClose={() => setClientOpen(false)} />;
   const open = !['COMPLETED', 'CANCELLED'].includes(o.status);
   return (
     <Modal title={`Заказ №${o.number}`} onClose={onClose}>
       {toast.node}
       <div className="kv">
         <div>Статус</div><div><Badge status={o.status} /></div>
-        <div>Клиент</div><div>{o.client?.name ?? '—'} · {o.client?.phone} · ★{o.client?.rating}</div>
+        <div>Клиент</div><div><a onClick={() => setClientOpen(true)} title="Карточка клиента">{o.client?.name ?? 'без имени'} · {o.client?.phone}</a> · ★{o.client?.rating}</div>
         <div>Откуда</div><div>{o.fromAddress}{o.entrance ? `, подъезд ${o.entrance}` : ''}</div>
         <div>Куда</div><div>{o.toAddress ?? 'по счётчику'}</div>
         <div>Тариф</div><div>{o.tariff?.name} · ×{o.surge}</div>
