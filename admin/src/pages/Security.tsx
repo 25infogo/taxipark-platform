@@ -27,6 +27,8 @@ export function Security() {
   );
 
   return (
+    <>
+    <PasswordCard />
     <Card title="Двухфакторный вход">
       {toast.node}
       {me.totpEnabled ? (
@@ -48,6 +50,34 @@ export function Security() {
           <div className="actions">{codeInput}<button disabled={code.length !== 6} onClick={enable}>Подтвердить</button></div>
         </>
       )}
+    </Card>
+    </>
+  );
+}
+
+/** Смена своего пароля: после смены другие входы под этим аккаунтом сбрасываются. */
+function PasswordCard() {
+  const toast = useToast();
+  const [f, setF] = useState({ current: '', next: '', repeat: '' });
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const save = async () => {
+    if (f.next !== f.repeat) return toast.err(new Error('Новый пароль и повтор не совпадают'));
+    try {
+      await api('/me/password', { method: 'POST', body: { current: f.current, next: f.next } });
+      toast.ok('Пароль изменён. На других устройствах нужно войти заново');
+      setF({ current: '', next: '', repeat: '' });
+    } catch (e) { toast.err(e); }
+  };
+  return (
+    <Card title="Пароль">
+      {toast.node}
+      <p className="muted">Обязательно смените заводской пароль admin12345, прежде чем открывать панель в интернете (домен).</p>
+      <div className="form" style={{ maxWidth: 420 }}>
+        <label>Текущий пароль<input type="password" autoComplete="current-password" value={f.current} onChange={set('current')} /></label>
+        <label>Новый пароль (от 8 символов)<input type="password" autoComplete="new-password" value={f.next} onChange={set('next')} /></label>
+        <label>Повторите новый пароль<input type="password" autoComplete="new-password" value={f.repeat} onChange={set('repeat')} /></label>
+        <button disabled={!f.current || f.next.length < 8} onClick={save}>Сменить пароль</button>
+      </div>
     </Card>
   );
 }

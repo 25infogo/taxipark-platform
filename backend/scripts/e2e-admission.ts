@@ -46,7 +46,7 @@ async function main() {
   const otp = await call('POST', '/auth/otp/request', { phone });
   let d = await call('POST', '/auth/otp/verify', { phone, code: otp.devCode, app: 'DRIVER' });
   d = await call('POST', '/driver/register', { name: 'Допуск Тестов', licenseNumber: `AD${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Белый', plate: `80 D ${rnd(3)} DD`, year: 2021 } }, d.accessToken);
+    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Белый', plate: `80 D ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 } }, d.accessToken);
   const T = d.accessToken;
   const id = (await call('GET', '/me', undefined, T)).driver.id;
   await call('PATCH', `/admin/drivers/${id}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);

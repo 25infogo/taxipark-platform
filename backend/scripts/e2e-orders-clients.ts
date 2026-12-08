@@ -45,7 +45,7 @@ async function main() {
   const dPhone = `+99894${rnd()}`;
   let d = await login(dPhone, 'DRIVER');
   d = await call('POST', '/driver/register', { name: `Водитель Тест ${rnd(3)}`, licenseNumber: `AC${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 C ${rnd(3)} DD`, year: 2022 } }, d.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 C ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, d.accessToken);
   const all = await call('GET', '/admin/clients', undefined, A);
   ok(!all.some((x: any) => x.phone === dPhone || x.phone === ADMIN.phone), 'водители и администратор в списке клиентов не показываются');
   const me = (await call('GET', '/admin/clients', undefined, A, )).find((x: any) => x.phone === phone)
@@ -137,7 +137,15 @@ async function main() {
   if (op) {
     ok((await fails(call('PATCH', `/admin/clients/${known.client.id}`, { blocked: true, reason: 'оператор' }, op.accessToken)))?.status === 403, 'оператор не может блокировать клиента');
     ok((await call('GET', `/admin/clients/${known.client.id}`, undefined, op.accessToken)).id === known.client.id, 'оператор открывает карточку клиента');
+    console.log('\n8. Смена пароля сотрудника');
+    ok((await fails(call('POST', '/me/password', { current: 'неверный', next: 'NovyiParol2026' }, op.accessToken)))?.status === 400, 'неверный текущий пароль — отказ');
+    ok((await fails(call('POST', '/me/password', { current: 'oper12345', next: 'admin12345' }, op.accessToken)))?.status === 400, 'слишком простой пароль — отказ');
+    await call('POST', '/me/password', { current: 'oper12345', next: 'NovyiParol2026' }, op.accessToken);
+    ok((await fails(call('POST', '/auth/login', { phone: opPhone, password: 'oper12345' })))?.status >= 400, 'старый пароль больше не подходит');
+    ok((await call('POST', '/auth/login', { phone: opPhone, password: 'NovyiParol2026' })).accessToken, 'вход с новым паролем');
+    ok((await fails(call('POST', '/auth/refresh', { refreshToken: op.refreshToken })))?.status >= 400, 'старые входы (refresh-токены) отозваны');
   }
+  ok((await fails(call('POST', '/me/password', { current: 'x', next: 'NovyiParol2026' }, c.accessToken)))?.status === 403, 'у клиента пароля нет — отказ');
 
   await call('POST', '/driver/offline', {}, d.accessToken).catch(() => null);
   s.close();

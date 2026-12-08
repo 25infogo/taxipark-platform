@@ -54,6 +54,8 @@ const sent = (pred: (c: any) => boolean) => calls.some(pred);
 async function main() {
   await new Promise<void>((r) => mock.listen(3999, r));
   const A = (await call('POST', '/auth/login', { phone: '+998900000000', password: 'admin12345' })).accessToken;
+  // коды входа в ответе API — только с SMS-провайдером console (e2e-sms мог переключить шлюз)
+  await call('PUT', '/admin/settings', { smsProvider: 'console' }, A);
   const as = io(API, { auth: { token: A }, transports: ['websocket'] });
   const chatEvents: any[] = [];
   as.on('telegram:chat', (c) => chatEvents.push(c));

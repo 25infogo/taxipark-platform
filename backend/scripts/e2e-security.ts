@@ -92,7 +92,7 @@ async function main() {
   let driver = await login(`+99893${rnd().slice(0, 7)}`, 'DRIVER');
   driver = await call('POST', '/driver/register', {
     name: 'Тест Безопасность', licenseNumber: `AB${rnd().slice(0, 7)}`,
-    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 S ${rnd().slice(0, 3)} EC`, year: 2020 },
+    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 S ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2020 },
   }, driver.accessToken);
   const driverId = (await call('GET', '/me', undefined, driver.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${driverId}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);

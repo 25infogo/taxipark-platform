@@ -409,7 +409,8 @@ export class MapsController {
         dark: { ru: `${tilesBase}/styles/dark-ru.json`, uz: `${tilesBase}/styles/dark-uz.json` },
       },
       ownServers: ownOsmConfigured(),
-      fallbackTilesUrl: s.fallbackTilesUrl ?? '',
+      // временная подложка с публичного OSM — только пока свои карты не установлены (Windows-сервер в офисе)
+      fallbackTilesUrl: ownOsmConfigured() ? '' : (s.fallbackTilesUrl ?? ''),
     };
   }
 

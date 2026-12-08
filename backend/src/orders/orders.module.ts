@@ -134,6 +134,9 @@ class DriverController {
     if (dto.services?.includes('LINE') && (dto.car.seats ?? 4) < min)
       throw new BadRequestException(`Городские линии — только для машин на ${min} пассажирских мест и больше. Уберите «Городская линия» или укажите верное число мест`);
     const plate = dto.car.plate.toUpperCase().replace(/\s+/g, ' ').trim();
+    // госномер уникален: понятный отказ вместо «Internal server error» от базы
+    const [taken] = await this.db.select({ id: cars.id }).from(cars).where(eq(cars.plate, plate));
+    if (taken) throw new ConflictException(`Машина с номером ${plate} уже зарегистрирована в парке. Проверьте номер или обратитесь к оператору`);
     await this.db.transaction(async (tx) => {
       const [me] = await tx.update(users).set({ name: dto.name, role: 'DRIVER' }).where(eq(users.id, u.sub)).returning({ tg: users.telegramId });
       // вошёл через Telegram — сразу привязываем бота (личный чат = id аккаунта): баланс и вывод денег
@@ -141,6 +144,10 @@ class DriverController {
       const [d] = await tx.insert(drivers).values({ userId: u.sub, licenseNumber: dto.licenseNumber, telegramChatId: me?.tg ?? null,
         services: dto.services?.length ? dto.services : ['TAXI'] }).returning();
       await tx.insert(cars).values({ ...dto.car, plate, driverId: d.id, classes: [] });
+    }).catch((e: any) => {
+      // одновременная регистрация с тем же номером — тоже понятный отказ
+      if ((e?.cause?.code ?? e?.code) === '23505') throw new ConflictException(`Машина с номером ${plate} уже зарегистрирована в парке`);
+      throw e;
     });
     return this.auth.issueTokens(u.sub, 'DRIVER');
   }

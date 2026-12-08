@@ -2,7 +2,7 @@
 // Роль в JWT = контекст приложения: CLIENT для клиентского, DRIVER для водительского.
 // Один и тот же номер может быть и клиентом, и водителем.
 import {
-  BadRequestException, Body, Controller, Get, HttpException, HttpStatus, Injectable, Module, Patch,
+  BadRequestException, Body, ForbiddenException, Controller, Get, HttpException, HttpStatus, Injectable, Module, Patch,
   Post, UnauthorizedException, Delete, Param, Headers, Ip,
 } from '@nestjs/common';
 import { JwtModule, JwtService } from '@nestjs/jwt';
@@ -45,6 +45,10 @@ class PasswordLoginDto {
 class RefreshDto { @IsNotEmpty() refreshToken: string; }
 class TotpLoginDto { @IsString() @Length(32, 64) mfaToken: string; @Matches(/^\d{6}$/, { message: 'Код — 6 цифр' }) code: string; }
 class TotpCodeDto { @Matches(/^\d{6}$/, { message: 'Код — 6 цифр' }) code: string; }
+class PasswordChangeDto {
+  @IsString() @IsNotEmpty() current: string;
+  @IsString() @Length(8, 72, { message: 'Новый пароль — от 8 символов' }) next: string;
+}
 class UpdateMeDto {
   @IsOptional() @IsString() @MaxLength(60) name?: string;
   @IsOptional() @IsIn(['ru', 'uz', 'en']) language?: string;
@@ -284,6 +288,19 @@ class MeController {
       await this.db.update(users).set({ appVersion: ver ?? null, appBuild: Number(build), appPlatform: platform ?? null }).where(eq(users.id, u.sub));
     }
     return this.auth.me(u);
+  }
+
+  /** Сотрудник меняет свой пароль. Все прочие входы (refresh-токены) отзываются — на других устройствах нужно войти заново. */
+  @Post('password') async changePassword(@CurrentUser() u: JwtUser, @Body() dto: PasswordChangeDto) {
+    if (!['ADMIN', 'DISPATCHER'].includes(u.role)) throw new ForbiddenException('Пароль есть только у сотрудников парка');
+    const [me] = await this.db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, u.sub));
+    if (!me?.hash || !(await bcrypt.compare(dto.current, me.hash))) throw new BadRequestException('Текущий пароль указан неверно');
+    if (dto.next === dto.current) throw new BadRequestException('Новый пароль совпадает со старым');
+    if (/^(admin12345|12345678|password|qwerty123)$/i.test(dto.next) || /^(\d)\1+$/.test(dto.next))
+      throw new BadRequestException('Слишком простой пароль');
+    await this.db.update(users).set({ passwordHash: await bcrypt.hash(dto.next, 10) }).where(eq(users.id, u.sub));
+    await this.db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.userId, u.sub));
+    return { ok: true };
   }
 
   @Patch() async update(@CurrentUser() u: JwtUser, @Body() dto: UpdateMeDto) {

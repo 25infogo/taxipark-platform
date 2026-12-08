@@ -61,6 +61,8 @@ const TO = { address: 'ул. Мустакиллик, 50', lat: 39.7600, lng: 64.
 async function main() {
   console.log('\n1. Авторизация');
   const admin = await call('POST', '/auth/login', { phone: '+998900000000', password: 'admin12345' });
+  // тест рассчитан на стандартный допуск: лицензия обязательна (другие тесты могли её выключить)
+  await call('PUT', '/admin/settings', { requireTaxiLicense: true, requireDocs: false }, admin.accessToken);
   ok(admin.accessToken && admin.role === 'ADMIN', 'админ вошёл по паролю');
   const client = await login(`+99891${rnd().slice(0, 7)}`, 'CLIENT');
   ok(client.isNew, 'новый клиент зарегистрирован по SMS-коду');
@@ -74,7 +76,7 @@ async function main() {
   catch (e: any) { ok(e.status === 403, 'без анкеты выйти на линию нельзя'); }
   driver = await call('POST', '/driver/register', {
     name: 'Алишер Каримов', licenseNumber: 'AA1234567',
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 A ${rnd().slice(0, 3)} BA`, year: 2021 },
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 A ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 },
   }, driver.accessToken);
   const me = await call('GET', '/me', undefined, driver.accessToken);
   ok(me.driver?.status === 'PENDING', 'анкета подана, статус PENDING');

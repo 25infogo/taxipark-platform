@@ -157,7 +157,7 @@ async function main() {
   const dsms = await until(() => p1b.got.find((x) => x.phone === dp));
   let D = await call('POST', '/auth/otp/verify', { phone: dp, code: dsms.text.match(/\d{4}/)[0], app: 'DRIVER' });
   D = await call('POST', '/driver/register', { name: 'Отабек Юсупов', licenseNumber: `AS${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 S ${rnd(3)} SM`, year: 2022 } }, D.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 S ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, D.accessToken);
   const did = (await call('GET', '/me', undefined, D.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${did}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   await call('POST', `/admin/drivers/${did}/balance`, { amount: 50000, type: 'TOPUP', comment: 'тест' }, A);
@@ -218,7 +218,7 @@ async function main() {
 
   // водитель регистрируется — бот привязывается автоматически, баланс доступен сразу
   const reg = await call('POST', '/driver/register', { name: 'Телеграм Водитель', licenseNumber: `AT${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 T ${rnd(3)} TG`, year: 2021 } }, c1.accessToken);
+    car: { brand: 'Chevrolet', model: 'Nexia', color: 'Серый', plate: `80 T ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 } }, c1.accessToken);
   const tid = (await call('GET', '/me', undefined, reg.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${tid}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   await call('POST', `/admin/drivers/${tid}/balance`, { amount: 120000, type: 'TOPUP', comment: 'тест' }, A);

@@ -41,7 +41,7 @@ async function send(token: string, fields: Record<string, string>, data: Buffer 
 async function newDriver(A: string, name: string) {
   let d = await login(`+99893${rnd().slice(0, 7)}`, 'DRIVER');
   d = await call('POST', '/driver/register', { name, licenseNumber: `RD${rnd().slice(0, 7)}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 R ${rnd().slice(0, 3)} RR`, year: 2022 } }, d.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 R ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, d.accessToken);
   const id = (await call('GET', '/me', undefined, d.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${id}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   return { token: d.accessToken as string, id: id as string };

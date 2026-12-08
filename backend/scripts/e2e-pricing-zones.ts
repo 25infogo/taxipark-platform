@@ -120,7 +120,7 @@ async function main() {
   console.log('\n6. Тариф на момент заказа и итог поездки');
   let driver = await login(`+99893${rnd().slice(0, 7)}`, 'DRIVER');
   driver = await call('POST', '/driver/register', { name: 'Тест Зоны', licenseNumber: `AZ${rnd().slice(0, 7)}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 Z ${rnd().slice(0, 3)} NE`, year: 2021 } }, driver.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 Z ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2021 } }, driver.accessToken);
   const driverId = (await call('GET', '/me', undefined, driver.accessToken)).driver.id;
   await call('PUT', '/admin/settings', { requireTaxiLicense: false, requireDocs: false }, A);
   await call('PATCH', `/admin/drivers/${driverId}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);

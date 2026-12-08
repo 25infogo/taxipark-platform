@@ -49,7 +49,7 @@ async function main() {
   const mk = async (name: string, lat: number, lng: number, online = true): Promise<D> => {
     let r = await login(`+99894${rnd().slice(0, 7)}`, 'DRIVER');
     r = await call('POST', '/driver/register', { name, licenseNumber: `BC${rnd().slice(0, 7)}`,
-      car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 B ${rnd().slice(0, 3)} CC`, year: 2022 } }, r.accessToken);
+      car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 B ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, r.accessToken);
     const token = r.accessToken;
     const id = (await call('GET', '/me', undefined, token)).driver.id;
     await call('PATCH', `/admin/drivers/${id}`, { status: 'APPROVED', classes: [tariff.carClass] }, A);

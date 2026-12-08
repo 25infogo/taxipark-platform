@@ -78,7 +78,7 @@ async function main() {
   console.log('\n3. Оператор назначил водителя до автоотмены — отмены нет');
   let driver = await login(`+99893${rnd().slice(0, 7)}`, 'DRIVER');
   driver = await call('POST', '/driver/register', { name: 'Тест Назначение', licenseNumber: `ND${rnd().slice(0, 7)}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 N ${rnd().slice(0, 3)} DD`, year: 2022 } }, driver.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 N ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, driver.accessToken);
   const driverId = (await call('GET', '/me', undefined, driver.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${driverId}`, { status: 'APPROVED', classes: [tariff.carClass] }, A);
   const order2 = await call('POST', '/orders', { from: FROM, to: TO, tariffId: tariff.id, paymentMethod: 'CASH' }, client.accessToken);

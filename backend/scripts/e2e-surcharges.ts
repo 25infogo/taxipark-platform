@@ -48,7 +48,7 @@ async function main() {
   const client = await login(`+99891${rnd().slice(0, 7)}`, 'CLIENT');
   let driver = await login(`+99893${rnd().slice(0, 7)}`, 'DRIVER');
   driver = await call('POST', '/driver/register', { name: 'Тест Багаж', licenseNumber: `LG${rnd().slice(0, 7)}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 L ${rnd().slice(0, 3)} GG`, year: 2022 } }, driver.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 L ${rnd().slice(0, 3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, driver.accessToken);
   const driverId = (await call('GET', '/me', undefined, driver.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${driverId}`, { status: 'APPROVED', classes: ['ECONOMY'] }, A);
   await call('POST', `/admin/drivers/${driverId}/balance`, { amount: 100000, type: 'TOPUP' }, A);

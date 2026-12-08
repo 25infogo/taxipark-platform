@@ -39,7 +39,7 @@ async function main() {
   await call('PATCH', '/me', { name: 'Мадина' }, c.accessToken).catch(() => null);
   let d = await login(`+99894${rnd()}`, 'DRIVER');
   d = await call('POST', '/driver/register', { name: 'Алишер Каримов', licenseNumber: `AT${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 T ${rnd(3)} TT`, year: 2022 } }, d.accessToken);
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 T ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, d.accessToken);
   const dId = (await call('GET', '/me', undefined, d.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${dId}`, { status: 'APPROVED', classes: [tariff.carClass] }, A);
   const s = io(API, { auth: { token: d.accessToken }, transports: ['websocket'] });

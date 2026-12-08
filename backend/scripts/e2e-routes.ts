@@ -27,7 +27,7 @@ async function login(app: 'CLIENT' | 'DRIVER') {
 async function routeDriver(A: string, services: string[], seats: number, name: string) {
   let d = await login('DRIVER');
   d = { ...d, ...(await call('POST', '/driver/register', { name, licenseNumber: `AR${rnd()}`, services,
-    car: { brand: 'Chevrolet', model: seats > 4 ? 'Damas' : 'Cobalt', color: 'Белый', plate: `80 R ${rnd(3)} RT`, year: 2022, seats } }, d.accessToken)) };
+    car: { brand: 'Chevrolet', model: seats > 4 ? 'Damas' : 'Cobalt', color: 'Белый', plate: `80 R ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022, seats } }, d.accessToken)) };
   const id = (await call('GET', '/me', undefined, d.accessToken)).driver.id;
   return { ...d, id };
 }
@@ -189,7 +189,7 @@ async function main() {
   {
     const x = await login('DRIVER');
     r = await fail(call('POST', '/driver/register', { name: 'Шесть Мест', licenseNumber: `AR${rnd()}`, services: ['LINE'],
-      car: { brand: 'Chevrolet', model: 'Damas', color: 'Белый', plate: `80 Q ${rnd(3)} QA`, year: 2022, seats: 6 } }, x.accessToken));
+      car: { brand: 'Chevrolet', model: 'Damas', color: 'Белый', plate: `80 Q ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022, seats: 6 } }, x.accessToken));
     ok(r.status === 400 && /7 пассажирских/.test(r.text), 'анкета: линия на машине с 6 местами не принимается');
   }
   const L7 = await routeDriver(A, ['LINE'], 7, 'Седьмой Линейный');
@@ -202,7 +202,7 @@ async function main() {
   ok(r.status === 403 && /7 пассажирских/.test(r.text), 'водитель линии на 2-местной машине не выходит на линию, когда порог 7 мест');
   const T = await login('DRIVER');
   const T2 = { ...T, ...(await call('POST', '/driver/register', { name: 'Таксист Обычный', licenseNumber: `AR${rnd()}`,
-    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 T ${rnd(3)} TA`, year: 2022 } }, T.accessToken)) };
+    car: { brand: 'Chevrolet', model: 'Cobalt', color: 'Белый', plate: `80 T ${rnd(3)} ${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}${'ABCDEFGHKLMNPRSTUXYZ'[Math.floor(Math.random() * 20)]}`, year: 2022 } }, T.accessToken)) };
   const tId = (await call('GET', '/me', undefined, T2.accessToken)).driver.id;
   await call('PATCH', `/admin/drivers/${tId}`, { status: 'APPROVED' }, A);
   r = await fail(call('GET', '/route-driver/requests', undefined, T2.accessToken));
