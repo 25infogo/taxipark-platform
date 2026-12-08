@@ -5,6 +5,10 @@ import 'package:taxi_core/taxi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../op_state.dart';
+import 'clients_screen.dart';
+
+const _payLabel = {'CASH': 'наличные', 'CARD': 'карта', 'CLICK': 'Click', 'PAYME': 'Payme'};
+const _cancelledBy = {'CLIENT': 'клиент', 'DRIVER': 'водитель', 'DISPATCHER': 'оператор', 'SYSTEM': 'система (нет машин)'};
 
 Future<void> showOrderSheet(BuildContext context, Map<String, dynamic> o) => showModalBottomSheet(
       context: context,
@@ -15,16 +19,39 @@ Future<void> showOrderSheet(BuildContext context, Map<String, dynamic> o) => sho
       builder: (_) => ChangeNotifierProvider.value(value: context.read<OpState>(), child: OrderSheet(orderId: o['id'] as String, fallback: o)),
     );
 
-class OrderSheet extends StatelessWidget {
+class OrderSheet extends StatefulWidget {
   final String orderId;
   final Map<String, dynamic> fallback;
   const OrderSheet({super.key, required this.orderId, required this.fallback});
+  @override
+  State<OrderSheet> createState() => _OrderSheetState();
+}
+
+class _OrderSheetState extends State<OrderSheet> {
+  /// Полная карточка заказа с сервера: клиент (id для карточки), кто отменил и почему, комментарий, подъезд.
+  Map<String, dynamic>? _full;
+  String? _loadedFor;
+
+  String get orderId => widget.orderId;
+
+  Future<void> _loadFull(OpState s, String status) async {
+    final key = '$orderId/$status';
+    if (_loadedFor == key) return;
+    _loadedFor = key;
+    try {
+      final r = await s.api.get('/admin/orders/$orderId');
+      if (r is Map && mounted) setState(() => _full = Map<String, dynamic>.from(r));
+    } catch (_) {/* без подробностей — показываем то, что есть в списке */}
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<OpState>();
-    final o = s.orders.where((x) => x['id'] == orderId).firstOrNull ?? fallback;
+    final o = s.orders.where((x) => x['id'] == orderId).firstOrNull ?? _full ?? widget.fallback;
     final st = o['status'] as String;
+    _loadFull(s, st);
+    final full = _full;
+    final clientId = (full?['client'] as Map?)?['id'] as String?;
     final canAssign = ['SEARCHING', 'NO_DRIVERS', 'SCHEDULED'].contains(st);
     final canCancel = !['COMPLETED', 'CANCELLED'].contains(st);
     final driver = s.driver(o['driverId'] as String?);
@@ -46,12 +73,23 @@ class OrderSheet extends StatelessWidget {
         const SizedBox(height: 12),
         RouteLine(from: '${o['fromAddress']}', to: o['toAddress'] as String?),
         const SizedBox(height: 12),
-        _Row(icon: Icons.payments_outlined, text: '${sum(((o['finalPrice'] ?? o['estimatedPrice'] ?? 0) as num).toInt())} · ${o['tariff'] ?? ''} · ${o['paymentMethod'] == 'CASH' ? t('наличные') : t('карта')}'),
+        _Row(icon: Icons.payments_outlined, text: '${sum(((o['finalPrice'] ?? o['estimatedPrice'] ?? 0) as num).toInt())} · ${o['tariff'] is Map ? o['tariff']['name'] : o['tariff'] ?? ''} · ${t(_payLabel[o['paymentMethod']] ?? '${o['paymentMethod'] ?? ''}')}'),
         _Row(
           icon: Icons.person_outline,
-          text: '${o['clientName'] ?? t('Клиент')} · ${o['clientPhone']}',
-          action: _CallButton(phone: o['clientPhone'] as String?),
+          text: '${o['clientName'] ?? full?['client']?['name'] ?? t('Клиент')} · ${o['clientPhone'] ?? full?['client']?['phone'] ?? ''}',
+          onTap: clientId == null ? null : () => openClientCard(context, clientId),
+          action: _CallButton(phone: (o['clientPhone'] ?? full?['client']?['phone']) as String?),
         ),
+        if (full?['entrance'] != null) _Row(icon: Icons.door_front_door_outlined, text: t('Подъезд: {p0}', {'p0': full!['entrance']})),
+        if (full?['comment'] != null) _Row(icon: Icons.chat_bubble_outline, text: '${full!['comment']}'),
+        if (st == 'CANCELLED')
+          _Row(
+            icon: Icons.cancel_outlined,
+            text: t('Отменил: {p0}{p1}', {
+              'p0': t(_cancelledBy[full?['cancelledBy']] ?? '—'),
+              'p1': full?['cancelReason'] != null ? ' — ${full!['cancelReason']}' : '',
+            }),
+          ),
         if (driver != null)
           _Row(
             icon: Icons.local_taxi,
@@ -87,6 +125,22 @@ class OrderSheet extends StatelessWidget {
               ),
             ),
         ],
+        if (['SEARCHING', 'NO_DRIVERS'].contains(st)) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _simple(context, () => s.research(orderId), t('Поиск перезапущен')),
+            icon: const Icon(Icons.refresh),
+            label: Text(t('Искать заново')),
+          ),
+        ],
+        if (['ASSIGNED', 'ARRIVED'].contains(st)) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _unassign(context, s, o),
+            icon: const Icon(Icons.person_remove_outlined),
+            label: Text(t('Снять водителя')),
+          ),
+        ],
         if (canCancel) ...[
           const SizedBox(height: 14),
           OutlinedButton.icon(
@@ -98,6 +152,33 @@ class OrderSheet extends StatelessWidget {
         ],
       ]),
     );
+  }
+
+  Future<void> _simple(BuildContext context, Future<void> Function() fn, String done) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await fn();
+      messenger.showSnackBar(SnackBar(content: Text(done)));
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
+  }
+
+  Future<void> _unassign(BuildContext context, OpState s, Map<String, dynamic> o) async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: Text(t('Снять водителя с заказа №{p0}?', {'p0': o['number']})),
+        content: TextField(controller: reason, autofocus: true, decoration: InputDecoration(labelText: t('Причина (видна в журнале)'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dctx, false), child: Text(t('Назад'))),
+          FilledButton(onPressed: () => Navigator.pop(dctx, true), child: Text(t('Снять'))),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await _simple(context, () => s.unassign(orderId, reason.text.trim()), t('Водитель снят, заказ снова в поиске'));
   }
 
   Future<void> _assign(BuildContext context, OpState s, Map<String, dynamic> o, String driverId) async {
@@ -144,16 +225,20 @@ class _Row extends StatelessWidget {
   final IconData icon;
   final String text;
   final Widget? action;
-  const _Row({required this.icon, required this.text, this.action});
+  final VoidCallback? onTap;
+  const _Row({required this.icon, required this.text, this.action, this.onTap});
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          Icon(icon, color: AppColors.muted, size: 20),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text)),
-          if (action != null) action!,
-        ]),
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Icon(icon, color: AppColors.muted, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text, style: onTap != null ? const TextStyle(decoration: TextDecoration.underline, decorationColor: AppColors.muted) : null)),
+            if (action != null) action!,
+          ]),
+        ),
       );
 }
 

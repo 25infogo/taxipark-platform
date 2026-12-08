@@ -9,6 +9,7 @@ import 'package:taxi_core/taxi_core.dart';
 import '../op_state.dart';
 import 'dashboard_tab.dart';
 import 'map_tab.dart';
+import 'new_order_screen.dart';
 import 'more_tab.dart';
 import 'order_sheet.dart';
 import 'orders_tab.dart';
@@ -60,6 +61,16 @@ class _ShellState extends State<Shell> {
             Expanded(child: IndexedStack(index: _tab, children: tabs)),
         ]),
       ),
+      // заказ по телефону — с главной и из «Заказов»
+      floatingActionButton: _tab == 0 || _tab == 2
+          ? FloatingActionButton.extended(
+              backgroundColor: AppColors.success,
+              foregroundColor: Colors.white,
+              onPressed: () => openNewOrder(context),
+              icon: const Icon(Icons.add_call),
+              label: Text(t('Новый заказ')),
+            )
+          : null,
       bottomNavigationBar: NavigationBar(
         height: 66,
         backgroundColor: AppColors.night,

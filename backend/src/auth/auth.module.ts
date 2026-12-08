@@ -247,7 +247,8 @@ export class AuthService {
 
   async me(u: JwtUser) {
     const [user] = await this.db.select().from(users).where(eq(users.id, u.sub));
-    const { passwordHash, totpSecret, ...safe } = user;
+    // внутренние поля персонала (заметка операторов, кто заблокировал) клиенту не показываются
+    const { passwordHash, totpSecret, operatorNote, blockedById, ...safe } = user;
     let driver = null;
     if (u.role === 'DRIVER') {
       const [d] = await this.db.select().from(drivers).where(eq(drivers.userId, u.sub));

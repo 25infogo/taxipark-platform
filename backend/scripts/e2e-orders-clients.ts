@@ -125,6 +125,8 @@ async function main() {
   const lk = await call('GET', `/admin/clients/${known.client.id}`, undefined, A);
   const lk2 = await call('GET', `/admin/clients/lookup?phone=${encodeURIComponent(phone)}`, undefined, A);
   ok(lk.operatorNote === 'Звонить, не писать' && lk2.client.operatorNote === 'Звонить, не писать', 'заметка оператора сохраняется и видна при заказе по телефону');
+  const meClient = await call('GET', '/me', undefined, c.accessToken);
+  ok(!('operatorNote' in meClient) && !('blockedById' in meClient), 'клиент не видит заметку операторов о себе');
   const byClient = await call('GET', `/admin/orders?clientId=${known.client.id}`, undefined, A);
   ok(byClient.length === 3 && byClient.every((o: any) => o.clientPhone === phone), 'список заказов фильтруется по клиенту');
   const notClient = await fails(call('GET', `/admin/clients/${dId}`, undefined, A));

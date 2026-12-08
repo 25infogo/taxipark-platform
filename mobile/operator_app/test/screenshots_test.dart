@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:taxi_core/taxi_core.dart';
 import 'package:taxipark_operator/op_state.dart';
+import 'package:taxipark_operator/screens/clients_screen.dart';
 import 'package:taxipark_operator/screens/login_screen.dart';
+import 'package:taxipark_operator/screens/new_order_screen.dart';
 import 'package:taxipark_operator/screens/order_sheet.dart';
 import 'package:taxipark_operator/screens/shell.dart';
 
@@ -49,6 +51,33 @@ OpState makeState() {
         'revenue': 4658000, 'avgCheck': 24980, 'avgPickupMin': 4.3, 'avgTripKm': 8.7},
       'growth': {'orders': 20, 'clients': 14}, 'rating30d': 4.8,
     },
+    '/admin/clients/lookup': {
+      'client': {'id': 'c1', 'name': 'Дилноза', 'role': 'CLIENT', 'blocked': false, 'rating': 4.9, 'orders': 23, 'card': null,
+        'operatorNote': 'Подъезд со двора, звонить на этот номер'},
+      'active': [{'id': 'o0', 'number': 7824, 'status': 'SEARCHING', 'fromAddress': 'Бухара, ул. Навои, 12'}],
+      'recent': [{'address': 'Бухара, ул. Навои, 12', 'lat': 39.77, 'lng': 64.42, 'n': 9}],
+    },
+    '/admin/clients/c1': {
+      'id': 'c1', 'phone': '+998901234567', 'name': 'Дилноза', 'rating': 4.9, 'ratingCount': 21, 'bonusBalance': 6200, 'blocked': false,
+      'operatorNote': 'Подъезд со двора, звонить на этот номер', 'createdAt': ago(60 * 24 * 90),
+      'stats': {'total': 23, 'completed': 20, 'cancelledByClient': 1, 'cancelledOther': 2, 'spent': 412000, 'avgCheck': 20600, 'byOperator': 7},
+      'addresses': [
+        {'address': 'Бухара, ул. Навои, 12', 'n': 9}, {'address': 'Когон, вокзал', 'n': 5}, {'address': 'ТЦ Бухара', 'n': 3},
+      ],
+      'orders': [
+        {'id': 'h1', 'number': 7811, 'status': 'COMPLETED', 'createdAt': ago(60 * 26), 'fromAddress': 'Бухара, ул. Навои, 12', 'toAddress': 'Когон, вокзал', 'price': 21000},
+        {'id': 'h2', 'number': 7790, 'status': 'CANCELLED', 'createdAt': ago(60 * 50), 'fromAddress': 'ТЦ Бухара', 'toAddress': 'Бухара, ул. Навои, 12', 'price': 14000},
+      ],
+      'bonus': [], 'cards': [],
+    },
+    '/tariffs': [
+      {'id': 't1', 'name': 'Эконом'}, {'id': 't2', 'name': 'Комфорт'}, {'id': 't3', 'name': 'Бизнес'},
+    ],
+    '/admin/orders': [
+      {...order('h1', 7811, 'COMPLETED', 'Бухара, ул. Навои, 12', 'Когон, вокзал', 21000, '+998 90 123 45 67', driver: 'd1', min: 60 * 26),
+        'driverCallsign': 'ST-101', 'driverName': 'Шерзод А.'},
+      {...order('h2', 7790, 'CANCELLED', 'ТЦ Бухара', 'ул. Навои, 12', 14000, '+998 90 123 45 67', min: 60 * 50)},
+    ],
     '/radio/messages': [
       {'id': 'r1', 'channel': 'ALL', 'fromUserId': 'op', 'fromStaff': true, 'fromName': 'Диспетчер', 'durationMs': 5200, 'createdAt': ago(20)},
       {'id': 'r2', 'channel': 'ALL', 'fromUserId': 'x', 'fromStaff': false, 'fromName': 'Шерзод А.', 'fromCallsign': 'ST-101', 'durationMs': 2300, 'createdAt': ago(18)},
@@ -138,6 +167,20 @@ void main() {
     final s = makeState();
     await tester.runAsync(() => loadDash(s));
     await shot(tester, s, const Shell(initialTab: 3), 'operator_6_radio', then: () async {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
+    });
+  });
+
+  testWidgets('7 — новый заказ', (tester) async {
+    final s = makeState();
+    await shot(tester, s, ChangeNotifierProvider.value(value: s, child: const NewOrderScreen(phone: '+998901234567')), 'operator_7_new_order', then: () async {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
+    });
+  });
+
+  testWidgets('8 — карточка клиента', (tester) async {
+    final s = makeState();
+    await shot(tester, s, const ClientCardScreen(id: 'c1'), 'operator_8_client', then: () async {
       await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
     });
   });

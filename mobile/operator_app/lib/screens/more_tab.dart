@@ -5,6 +5,7 @@ import 'package:taxi_core/taxi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../op_state.dart';
+import 'clients_screen.dart';
 
 class MoreTab extends StatefulWidget {
   const MoreTab({super.key});
@@ -41,6 +42,19 @@ class _MoreTabState extends State<MoreTab> {
     final gws = (_sms?['gateways'] as List?) ?? const [];
     final gwOnline = gws.where((g) => g['online'] == true).length;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+      Material(
+        color: AppColors.nightCard,
+        borderRadius: BorderRadius.circular(14),
+        child: ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: AppColors.nightLine)),
+          leading: const CircleAvatar(backgroundColor: Color(0x3322C55E), child: Icon(Icons.people_alt_outlined, color: AppColors.success)),
+          title: Text(t('Клиенты'), style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(t('Поиск, карточка клиента, заметки, бонусы'), style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openClients(context),
+        ),
+      ),
+      const SizedBox(height: 18),
       Text(t('Водители'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
       const SizedBox(height: 10),
       TextField(

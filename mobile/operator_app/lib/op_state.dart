@@ -194,6 +194,39 @@ class OpState extends ChangeNotifier {
     _soon();
   }
 
+  /// Снять водителя с заказа (заказ снова ищет машину). Причина пишется в журнал.
+  Future<void> unassign(String orderId, String reason) async {
+    await api.post('/admin/orders/$orderId/unassign', {'reason': reason});
+    _soon();
+  }
+
+  /// Перезапустить поиск водителя.
+  Future<void> research(String orderId) async {
+    await api.post('/admin/orders/$orderId/research');
+    _soon();
+  }
+
+  /// Заказ по телефону. Возвращает созданный заказ.
+  Future<Map<String, dynamic>> createOrder(Map<String, dynamic> body) async {
+    final o = Map<String, dynamic>.from(await api.post('/admin/orders', body));
+    _soon();
+    return o;
+  }
+
+  /// История: завершённые и отменённые заказы, поиск по номеру, телефону или имени клиента.
+  Future<List<Map<String, dynamic>>> history({String search = '', int offset = 0, String? clientId}) async => [
+        for (final x in (await api.get('/admin/orders', {
+          'status': clientId == null ? 'COMPLETED,CANCELLED' : null,
+          if (search.trim().isNotEmpty) 'search': search.trim(),
+          if (clientId != null) 'clientId': clientId,
+          'limit': 30, 'offset': offset,
+        }..removeWhere((_, v) => v == null)) as List))
+          Map<String, dynamic>.from(x),
+      ];
+
+  /// Блокировать клиентов может только администратор (сервер проверяет так же).
+  bool get isAdmin => me?['role'] == 'ADMIN';
+
   Future<void> cancel(String orderId, String reason) async {
     await api.post('/admin/orders/$orderId/cancel', {'reason': reason});
     waiting.removeWhere((w) => w['orderId'] == orderId);
