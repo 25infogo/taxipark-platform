@@ -59,6 +59,8 @@ echo  [+] Docker работает.
 if not exist "backend\.env" (
   copy "backend\.env.local.example" "backend\.env" >nul
   echo  [+] Создан файл настроек backend\.env
+  rem свой случайный секрет входа вместо примера из репозитория
+  powershell -NoProfile -Command "$f='backend\.env'; $b=New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $s=($b|ForEach-Object { $_.ToString('x2') }) -join ''; $t=[IO.File]::ReadAllText((Resolve-Path $f)) -replace '(?m)^JWT_SECRET=.*$', ('JWT_SECRET='+$s); [IO.File]::WriteAllText((Resolve-Path $f), $t)"
 )
 
 rem Телефонам (SMS-шлюз, приложения) нужен адрес компьютера в сети, а не localhost.
