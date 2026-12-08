@@ -345,7 +345,7 @@ class _OnlineSwitchState extends State<_OnlineSwitch> {
           try {
             await (v ? s.goOnline() : s.goOffline());
           } catch (e) {
-            final action = e is ApiException ? e.data?['action'] as String? : null;
+            final String? action = e is ApiException ? (e.data?['action'] as String?) : null;
             if (context.mounted && v && e is ApiException && e.status == 403) {
               // что мешает выйти на линию — с кнопкой, которая ведёт в нужный раздел
               await showDialog<void>(
