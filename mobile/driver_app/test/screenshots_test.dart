@@ -6,15 +6,17 @@ import 'package:taxi_core/taxi_core.dart';
 import 'package:taxipark_driver/driver_state.dart';
 import 'package:taxipark_driver/screens/home_screen.dart';
 import 'package:taxipark_driver/screens/radio_screen.dart';
+import 'package:taxipark_driver/screens/trips_screen.dart';
 
 import 'shot_helper.dart';
 
 final errors = <String>[];
 
-Future<DriverState> makeState() async {
+Future<DriverState> makeState({Map<String, dynamic> extra = const {}}) async {
   final session = Session('DRIVER');
   final api = Api(session);
   fakeApi(api, {
+    ...extra,
     '/radio/messages': [
       {'id': 'r1', 'channel': 'DRIVER', 'fromUserId': 'staff', 'fromStaff': true, 'fromName': 'Диспетчер', 'durationMs': 4200,
         'createdAt': '2026-12-06T08:12:00Z'},
@@ -50,6 +52,7 @@ Widget app(DriverState s, {Widget home = const DriverHomeScreen()}) => MultiProv
 Future<void> shot(WidgetTester tester, DriverState s, String name, {Widget home = const DriverHomeScreen()}) async {
   phone(tester);
   await tester.pumpWidget(app(s, home: home));
+  await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
   for (var i = 0; i < 6; i++) { await tester.pump(const Duration(milliseconds: 200)); }
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name.png'));
   await tester.pumpWidget(const SizedBox()); // останавливаем таймеры экранов
@@ -111,5 +114,35 @@ void main() {
     final s = await makeState();
     s.online = true;
     await shot(tester, s, 'driver_5_radio', home: const RadioScreen());
+  });
+
+  String ago(int min) => DateTime.now().subtract(Duration(minutes: min)).toUtc().toIso8601String();
+  final tripRoutes = <String, dynamic>{
+    '/driver/orders/summary': {'completed': 12, 'cancelled': 1, 'gross': 290000, 'commission': 34800, 'tips': 6000, 'net': 261200,
+      'cash': 210000, 'cashless': 80000, 'distanceM': 86400},
+    '/driver/orders': [
+      {'id': 'o1', 'number': 7811, 'status': 'COMPLETED', 'fromAddress': 'Бухара, ул. Навои, 12', 'toAddress': 'Когон, вокзал', 'createdAt': ago(80),
+        'completedAt': ago(52), 'finalPrice': 26000, 'commission': 3120, 'tips': 2000, 'earned': 24880, 'paymentMethod': 'CASH', 'distanceM': 14300, 'tariff': 'Эконом'},
+      {'id': 'o2', 'number': 7809, 'status': 'COMPLETED', 'fromAddress': 'Арк Бухары', 'toAddress': 'ТЦ Бухара', 'createdAt': ago(140),
+        'completedAt': ago(125), 'finalPrice': 12000, 'commission': 1440, 'earned': 10560, 'paymentMethod': 'PAYME', 'distanceM': 4100, 'tariff': 'Эконом'},
+      {'id': 'o3', 'number': 7801, 'status': 'CANCELLED', 'fromAddress': 'Ляби-хауз', 'toAddress': 'Вокзал', 'createdAt': ago(200), 'cancelledBy': 'CLIENT'},
+    ],
+    '/orders/o1': {
+      'id': 'o1', 'number': 7811, 'status': 'COMPLETED', 'fromAddress': 'Бухара, ул. Навои, 12', 'entrance': '2', 'toAddress': 'Когон, вокзал',
+      'createdAt': ago(85), 'assignedAt': ago(84), 'startedAt': ago(70), 'completedAt': ago(52), 'actualDistanceM': 14300, 'finalPrice': 26000,
+      'commission': 3120, 'tips': 2000, 'toPay': 26000, 'paymentMethod': 'CASH', 'tariff': {'name': 'Эконом'},
+      'surcharges': [{'nameRu': 'Багаж', 'nameUz': 'Yuk', 'amount': 5000}],
+      'client': {'name': 'Дилноза', 'rating': 4.9, 'phone': null}, 'clientRating': 5, 'driverRating': 5,
+    },
+  };
+
+  testWidgets('6 — мои заказы: итоги дня и доход по поездкам', (tester) async {
+    final s = await makeState(extra: tripRoutes);
+    await shot(tester, s, 'driver_6_trips', home: const DriverTripsScreen());
+  });
+
+  testWidgets('7 — карточка заказа: из чего сложился доход', (tester) async {
+    final s = await makeState(extra: tripRoutes);
+    await shot(tester, s, 'driver_7_trip', home: const DriverTripDetailsScreen(id: 'o1'));
   });
 }

@@ -81,6 +81,11 @@ class PageQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
 }
+class HistoryQuery extends PageQuery {
+  @IsOptional() @IsISO8601() from?: string;
+  @IsOptional() @IsISO8601() to?: string;
+  @IsOptional() @IsIn(['COMPLETED', 'CANCELLED']) status?: 'COMPLETED' | 'CANCELLED';
+}
 
 @Controller('orders')
 @Auth()
@@ -89,8 +94,8 @@ class ClientOrdersController {
 
   @Post() @Auth('CLIENT') create(@CurrentUser() u: JwtUser, @Body() dto: CreateOrderDto) { return this.orders.create(u.sub, dto); }
   @Get('active') @Auth('CLIENT') active(@CurrentUser() u: JwtUser) { return this.orders.active(u.sub); }
-  @Get() @Auth('CLIENT') list(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
-    return this.orders.history({ clientId: u.sub }, q.limit, q.offset);
+  @Get() @Auth('CLIENT') list(@CurrentUser() u: JwtUser, @Query() q: HistoryQuery) {
+    return this.orders.history({ clientId: u.sub }, q.limit, q.offset, { status: q.status });
   }
   @Get(':id') get(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.orders.getForUser(id, u); }
   @Post(':id/cancel') @Auth('CLIENT') cancel(@CurrentUser() u: JwtUser, @Param('id') id: string, @Body() dto: CancelDto) {
@@ -182,8 +187,11 @@ class DriverController {
     await this.presence.syncState(this.id(u));
     return this.getFilters(u);
   }
-  @Get('orders') history(@CurrentUser() u: JwtUser, @Query() q: PageQuery) {
-    return this.orders.history({ driverId: this.id(u) }, q.limit, q.offset);
+  @Get('orders') history(@CurrentUser() u: JwtUser, @Query() q: HistoryQuery) {
+    return this.orders.history({ driverId: this.id(u) }, q.limit, q.offset, { from: q.from, to: q.to, status: q.status });
+  }
+  @Get('orders/summary') summary(@CurrentUser() u: JwtUser, @Query() q: HistoryQuery) {
+    return this.orders.driverSummary(this.id(u), q.from, q.to);
   }
   @Post('orders/:id/accept') accept(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.dispatch.accept(this.id(u), id); }
   @Post('orders/:id/decline') decline(@CurrentUser() u: JwtUser, @Param('id') id: string) { return this.dispatch.decline(this.id(u), id); }

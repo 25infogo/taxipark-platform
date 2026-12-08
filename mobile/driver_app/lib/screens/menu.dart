@@ -4,6 +4,7 @@ import 'package:taxi_core/taxi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../driver_state.dart';
+import 'trips_screen.dart';
 import 'air_screen.dart';
 import 'documents_screen.dart';
 import 'taxi_license_screen.dart';
@@ -59,7 +60,7 @@ class DriverMenu extends StatelessWidget {
           ),
           ListTile(leading: const Icon(Icons.support_agent), title: Text(t('Обращения в поддержку')), onTap: () => open(const SupportListScreen())),
           ListTile(leading: const Icon(Icons.event_note), title: Text(t('Предзаказы')), onTap: () => open(const PreordersScreen())),
-          ListTile(leading: const Icon(Icons.history), title: Text(t('История заказов')), onTap: () => open(const DriverHistoryScreen())),
+          ListTile(leading: const Icon(Icons.history), title: Text(t('История заказов')), onTap: () => open(const DriverTripsScreen())),
           ListTile(leading: const Icon(Icons.call_outlined), title: Text(t('Позвонить диспетчеру')),
               onTap: () => launchUrl(Uri.parse('tel:${AppConfig.supportPhone}'))),
           ListTile(
@@ -214,31 +215,4 @@ class _PreordersScreenState extends State<PreordersScreen> {
       ),
     );
   }
-}
-
-class DriverHistoryScreen extends StatelessWidget {
-  const DriverHistoryScreen({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(t('История'))),
-        body: FutureBuilder(
-          future: context.read<Api>().get('/driver/orders', {'limit': 50}),
-          builder: (ctx, snap) {
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            final list = (snap.data as List).cast<Map>();
-            return ListView.separated(
-              itemCount: list.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) {
-                final o = list[i];
-                return ListTile(
-                  title: Text('${o['fromAddress']} → ${o['toAddress'] ?? '—'}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${dateTime(DateTime.parse(o['createdAt']).toLocal())} · ${parseStatus(o['status']).title}'),
-                  trailing: Text(sum(o['finalPrice'] ?? o['estimatedPrice'])),
-                );
-              },
-            );
-          },
-        ),
-      );
 }

@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../driver_state.dart';
 import 'menu.dart';
+import 'trips_screen.dart';
 import 'offer_overlay.dart';
 import 'taxi_license_screen.dart';
 import 'air_screen.dart';
@@ -382,7 +383,7 @@ class _BottomNav extends StatelessWidget {
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       onDestinationSelected: (i) {
         switch (i) {
-          case 1: push(const DriverHistoryScreen());
+          case 1: push(const DriverTripsScreen());
           case 2: push(const RadioScreen()); // «Рация»; текстовый чат с диспетчерской — кнопкой на её экране
           case 3: push(const EarningsScreen());
           case 4: Scaffold.of(context).openDrawer();

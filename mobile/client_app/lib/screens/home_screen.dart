@@ -7,6 +7,7 @@ import '../client_state.dart';
 import 'order_form.dart';
 import 'order_panels.dart';
 import 'menu.dart';
+import 'trips_screen.dart';
 import 'address_search.dart';
 import 'routes_screens.dart';
 
@@ -219,7 +220,7 @@ class _ClientNav extends StatelessWidget {
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       onDestinationSelected: (i) async {
         switch (i) {
-          case 1: push(const HistoryScreen());
+          case 1: push(const TripsScreen());
           case 2:
             // избранные адреса — в начале экрана поиска; выбранный становится точкой «Куда»
             final s = context.read<ClientState>();
